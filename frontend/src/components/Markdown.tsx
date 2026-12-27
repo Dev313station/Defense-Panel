@@ -13,9 +13,9 @@ export function Markdown({ text }: { text: string }) {
     const items = list
     list = []
     blocks.push(
-      <ul key={`ul-${key++}`} className="my-2 space-y-1.5 pr-4">
+      <ul key={`ul-${key++}`} className="my-2 space-y-1.5 pe-4">
         {items.map((li, i) => (
-          <li key={i} className="relative pr-3 text-slate-300 before:absolute before:right-0 before:top-2.5 before:h-1.5 before:w-1.5 before:rounded-full before:bg-lime-400/70">
+          <li key={i} className="relative pe-3 text-slate-300 before:absolute before:start-0 before:top-2.5 before:h-1.5 before:w-1.5 before:rounded-full before:bg-lime-400/70">
             <Inline text={li} />
           </li>
         ))}

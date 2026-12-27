@@ -5,24 +5,28 @@ import { api } from '../api'
 import type { ServiceInfo, ServiceState, ServicesPayload } from '../types'
 import { ErrorBox, Hint, Panel, Spinner } from '../components/Cards'
 import { fmtDuration, fmtBytes, fmtRelative } from '../lib/format'
+import { useT } from '../i18n'
 
-const STATE_UI: Record<ServiceState, { c: string; t: string }> = {
-  running: { c: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40', t: 'يعمل' },
-  stopped: { c: 'bg-slate-500/15 text-slate-300 border-slate-500/40', t: 'متوقف' },
-  failed: { c: 'bg-rose-500/15 text-rose-300 border-rose-500/40', t: 'فشل' },
-  'not-installed': { c: 'bg-slate-500/15 text-slate-400 border-slate-600/50', t: 'غير مثبّت' },
-  unknown: { c: 'bg-amber-500/15 text-amber-200 border-amber-500/40', t: 'غير معروف' },
+const STATE_UI: Record<ServiceState, { c: string; k: string }> = {
+  running: { c: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40', k: 'يعمل' },
+  stopped: { c: 'bg-slate-500/15 text-slate-300 border-slate-500/40', k: 'متوقف' },
+  failed: { c: 'bg-rose-500/15 text-rose-300 border-rose-500/40', k: 'فشل' },
+  'not-installed': { c: 'bg-slate-500/15 text-slate-400 border-slate-600/50', k: 'غير مثبّت' },
+  unknown: { c: 'bg-amber-500/15 text-amber-200 border-amber-500/40', k: 'غير معروف' },
 }
 
 const STATE_ORDER: Record<ServiceState, number> = { failed: 0, running: 1, stopped: 2, unknown: 3, 'not-installed': 4 }
 
 export function ServicesPage() {
+  const { t, lang } = useT()
   const qc = useQueryClient()
   const [pending, setPending] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
+  const actionLabel = (a: string): string => (a === 'start' ? t('تشغيل') : a === 'stop' ? t('إيقاف') : t('إعادة تشغيل'))
+
   const q = useQuery({
-    queryKey: ['services'],
+    queryKey: ['services', lang],
     queryFn: () => api<ServicesPayload>('/api/services'),
     refetchInterval: 5000,
   })
@@ -33,32 +37,32 @@ export function ServicesPage() {
       return api<{ ok: boolean; detail: string }>(`/api/services/${id}/${action}`, { method: 'POST' })
     },
     onSuccess: (_res, vars) => {
-      setMsg({ ok: true, text: `تم تنفيذ «${actionLabel(vars.action)}» على ${labelOf(q.data, vars.id)}` })
+      setMsg({ ok: true, text: t('تم تنفيذ «{action}» على {label}', { action: actionLabel(vars.action), label: labelOf(q.data, vars.id) }) })
       qc.invalidateQueries({ queryKey: ['services'] })
       qc.invalidateQueries({ queryKey: ['overview'] })
     },
     onError: (err, vars) => {
-      setMsg({ ok: false, text: `فشل «${actionLabel(vars.action)}» على ${labelOf(q.data, vars.id)}: ${err instanceof Error ? err.message : 'خطأ'}` })
+      setMsg({ ok: false, text: t('فشل «{action}» على {label}: {err}', { action: actionLabel(vars.action), label: labelOf(q.data, vars.id), err: err instanceof Error ? err.message : t('خطأ') }) })
     },
     onSettled: () => setPending(null),
   })
 
   const run = (svc: ServiceInfo, action: 'start' | 'stop' | 'restart') => {
     if (action === 'stop' && svc.id === 'defense-panel-api') {
-      const ok = window.confirm('إيقاف واجهة اللوحة سيقطع هذه الصفحة فوراً، ولن تستطيع إعادة تشغيلها من هنا. هل أنت متأكد؟')
+      const ok = window.confirm(t('إيقاف واجهة اللوحة سيقطع هذه الصفحة فوراً، ولن تستطيع إعادة تشغيلها من هنا. هل أنت متأكد؟'))
       if (!ok) return
     } else if (action === 'stop') {
-      const ok = window.confirm(`إيقاف ${svc.label}؟ ستفقد رصد ${svc.purpose} حتى تعيد تشغيله.`)
+      const ok = window.confirm(t('إيقاف {label}؟ ستفقد رصد {purpose} حتى تعيد تشغيله.', { label: svc.label, purpose: svc.purpose }))
       if (!ok) return
     } else if (action === 'restart') {
-      const ok = window.confirm(`إعادة تشغيل ${svc.label}؟`)
+      const ok = window.confirm(t('إعادة تشغيل {label}؟', { label: svc.label }))
       if (!ok) return
     }
     act.mutate({ id: svc.id, action })
   }
 
   if (q.isLoading) return <Spinner />
-  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : 'تعذّر جلب الخدمات'} />
+  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : t('تعذّر جلب الخدمات')} />
 
   const services = [...q.data.services].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state])
   const running = q.data.services.filter((s) => s.state === 'running').length
@@ -67,19 +71,19 @@ export function ServicesPage() {
   return (
     <div className="space-y-4">
       <Panel
-        title="خدمات أدوات الرصد"
-        hint="الحالة الحقيقية من systemd مع أزرار التشغيل/الإيقاف/إعادة التشغيل — تُستعلم كل 5 ثوانٍ"
+        title={t('خدمات أدوات الرصد')}
+        hint={t('الحالة الحقيقية من systemd مع أزرار التشغيل/الإيقاف/إعادة التشغيل — تُستعلم كل 5 ثوانٍ')}
         action={
           <span className="rounded-full border border-slate-800 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-400">
-            آخر تحديث: {fmtRelative(q.dataUpdatedAt ? new Date(q.dataUpdatedAt).toISOString() : null)}
+            {t('آخر تحديث: {rel}', { rel: fmtRelative(q.dataUpdatedAt ? new Date(q.dataUpdatedAt).toISOString() : null) })}
           </span>
         }
       >
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-emerald-200">تعمل: {running}/{q.data.services.length}</span>
+          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-emerald-200">{t('تعمل: {n}/{total}', { n: running, total: q.data.services.length })}</span>
           {broken.length > 0 && (
             <span className="flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-rose-200">
-              <TriangleAlert className="h-3.5 w-3.5" /> تحتاج تدخّلاً: {broken.length}
+              <TriangleAlert className="h-3.5 w-3.5" /> {t('تحتاج تدخّلاً: {n}', { n: broken.length })}
             </span>
           )}
         </div>
@@ -108,25 +112,25 @@ export function ServicesPage() {
                     <p dir="ltr" className="truncate text-left font-mono text-[10px] text-slate-500">{s.unit}</p>
                   </div>
                 </div>
-                <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${ui.c}`}>● {ui.t}</span>
+                <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${ui.c}`}>● {t(ui.k)}</span>
               </div>
 
               <p className="mt-2 text-xs leading-6 text-slate-400">{s.purpose}</p>
 
               <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-4">
                 <Meta label="PID" value={s.pid ? String(s.pid) : '—'} />
-                <Meta label="المدّة" value={fmtDuration(s.uptime_seconds)} />
-                <Meta label="الذاكرة" value={fmtBytes(s.memory_bytes)} />
-                <Meta label="يبدأ تلقائياً" value={s.enabled ? 'نعم' : 'لا'} />
+                <Meta label={t('المدّة')} value={fmtDuration(s.uptime_seconds)} />
+                <Meta label={t('الذاكرة')} value={fmtBytes(s.memory_bytes)} />
+                <Meta label={t('يبدأ تلقائياً')} value={s.enabled ? t('نعم') : t('لا')} />
               </dl>
 
               {s.error && <p dir="ltr" className="mt-2 rounded-lg bg-rose-500/10 p-2 text-left text-[11px] text-rose-200">{s.error}</p>}
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <ActionBtn label="تشغيل" icon={<Play className="h-3.5 w-3.5" />} onClick={() => run(s, 'start')} disabled={busy || s.state === 'not-installed' || s.state === 'running'} tone="emerald" />
-                <ActionBtn label="إيقاف" icon={<Square className="h-3.5 w-3.5" />} onClick={() => run(s, 'stop')} disabled={busy || s.state === 'not-installed' || s.state === 'stopped'} tone="amber" />
-                <ActionBtn label="إعادة تشغيل" icon={<RotateCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />} onClick={() => run(s, 'restart')} disabled={busy || s.state === 'not-installed'} tone="lime" />
-                {s.restarts > 0 && <span className="text-[10px] text-slate-500">أعيد تشغيله تلقائياً {s.restarts} مرة</span>}
+                <ActionBtn label={t('تشغيل')} icon={<Play className="h-3.5 w-3.5" />} onClick={() => run(s, 'start')} disabled={busy || s.state === 'not-installed' || s.state === 'running'} tone="emerald" />
+                <ActionBtn label={t('إيقاف')} icon={<Square className="h-3.5 w-3.5" />} onClick={() => run(s, 'stop')} disabled={busy || s.state === 'not-installed' || s.state === 'stopped'} tone="amber" />
+                <ActionBtn label={t('إعادة تشغيل')} icon={<RotateCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />} onClick={() => run(s, 'restart')} disabled={busy || s.state === 'not-installed'} tone="lime" />
+                {s.restarts > 0 && <span className="text-[10px] text-slate-500">{t('أعيد تشغيله تلقائياً {n} مرة', { n: s.restarts })}</span>}
               </div>
             </article>
           )
@@ -134,8 +138,7 @@ export function ServicesPage() {
       </div>
 
       <Hint>
-        الأزرار تنفّذ <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">systemctl start|stop|restart</code> على قائمة بيضاء ثابتة من وحدات اللوحة فقط.
-        إن أوقفت <b>مجمّع الأحداث</b> أو <b>Suricata</b> ستفقد الرصد حتى تعيد تشغيله؛ وإن أوقفت <b>واجهة اللوحة</b> ستنقطع الصفحة (أعدها من الطرفية: <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">sudo systemctl start defense-panel-api</code>).
+        {t('الأزرار تنفّذ')} <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">systemctl start|stop|restart</code> {t('على قائمة بيضاء ثابتة من وحدات اللوحة فقط. إن أوقفت')} <b>{t('مجمّع الأحداث')}</b> {t('أو')} <b>Suricata</b> {t('ستفقد الرصد حتى تعيد تشغيله؛ وإن أوقفت')} <b>{t('واجهة اللوحة')}</b> {t('ستنقطع الصفحة (أعدها من الطرفية:')} <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">sudo systemctl start defense-panel-api</code>{t(').')}
       </Hint>
     </div>
   )
@@ -164,10 +167,6 @@ function ActionBtn({ label, icon, onClick, disabled, tone }: {
       {icon}{label}
     </button>
   )
-}
-
-function actionLabel(a: string): string {
-  return a === 'start' ? 'تشغيل' : a === 'stop' ? 'إيقاف' : 'إعادة تشغيل'
 }
 
 function labelOf(data: ServicesPayload | undefined, id: string): string {

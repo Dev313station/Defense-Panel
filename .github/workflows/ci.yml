@@ -41,4 +41,5 @@ jobs:
         working-directory: frontend
         run: |
           ./node_modules/.bin/tsc --noEmit -p tsconfig.json
+          node scripts/check-i18n.mjs
           ./node_modules/.bin/vite build

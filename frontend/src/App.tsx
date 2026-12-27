@@ -13,16 +13,18 @@ import { UpdatesPage } from './pages/Updates'
 import { AnalyzerPage } from './pages/Analyzer'
 import { ScanPage } from './pages/Scan'
 import { GuidePage } from './pages/Guide'
+import { useT } from './i18n'
 
 export function App() {
+  const { t } = useT()
   const [checking, setChecking] = useState(() => Boolean(getToken()))
   const [authed, setAuthed] = useState(false)
 
   useEffect(() => {
-    const t = getToken()
-    if (!t) return
+    const tk = getToken()
+    if (!tk) return
     let alive = true
-    verifyToken(t)
+    verifyToken(tk)
       .then((ok) => {
         if (!alive) return
         if (!ok) clearToken()
@@ -35,7 +37,7 @@ export function App() {
     }
   }, [])
 
-  if (checking) return <Spinner label="جارٍ التحقق من الجلسة…" />
+  if (checking) return <Spinner label={t('جارٍ التحقق من الجلسة…')} />
   if (!authed) return <Login onDone={() => setAuthed(true)} />
 
   return (

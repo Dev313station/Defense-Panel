@@ -8,50 +8,54 @@ import type { Overview as OverviewData, UpdatesPayload } from '../types'
 import { Chart } from '../components/Chart'
 import { Panel, Hint, ErrorBox, Spinner } from '../components/Cards'
 import { SeverityBadge, StateBadge } from '../components/Badges'
-import { SOURCE_ICON, SOURCE_LABEL, fmtRelative } from '../lib/format'
+import { SOURCE_ICON, fmtRelative, sourceLabel } from '../lib/format'
+import { locale, useT } from '../i18n'
 
 export function OverviewPage() {
+  const { t, lang } = useT()
   const q = useQuery({
-    queryKey: ['overview'],
+    queryKey: ['overview', lang],
     queryFn: () => api<OverviewData>('/api/overview'),
     refetchInterval: 10_000,
   })
   const upd = useQuery({
-    queryKey: ['updates'],
+    queryKey: ['updates', lang],
     queryFn: () => api<UpdatesPayload>('/api/updates'),
     refetchInterval: 60_000,
   })
 
   const option = useMemo<EChartsOption>(() => {
     const h = q.data?.histogram ?? []
+    const allLabel = t('كل التنبيهات')
+    const highLabel = t('خطير/حرج')
     return {
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', backgroundColor: '#0c0d0a', borderColor: '#2a2d22', textStyle: { color: '#e5e7d8', fontFamily: 'inherit' } },
-      legend: { data: ['كل التنبيهات', 'خطير/حرج'], textStyle: { color: '#8b8f7d', fontFamily: 'monospace' }, top: 0, right: 0 },
+      legend: { data: [allLabel, highLabel], textStyle: { color: '#8b8f7d', fontFamily: 'monospace' }, top: 0, right: 0 },
       grid: { left: 10, right: 10, top: 34, bottom: 4, containLabel: true },
       xAxis: {
         type: 'category',
-        data: h.map((b) => new Date(b.t).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' })),
+        data: h.map((b) => new Date(b.t).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })),
         axisLabel: { color: '#7c806f', fontSize: 10, fontFamily: 'monospace' },
         axisLine: { lineStyle: { color: '#2a2d22' } },
       },
       yAxis: { type: 'value', minInterval: 1, axisLabel: { color: '#7c806f', fontFamily: 'monospace' }, splitLine: { lineStyle: { color: '#2a2d2266' } } },
       series: [
         {
-          name: 'كل التنبيهات', type: 'line', smooth: 0.35, symbol: 'none',
+          name: allLabel, type: 'line', smooth: 0.35, symbol: 'none',
           data: h.map((b) => b.n), lineStyle: { color: '#c8f31d', width: 2 },
           areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#c8f31d44' }, { offset: 1, color: '#c8f31d00' }] } },
         },
         {
-          name: 'خطير/حرج', type: 'bar', barWidth: 6,
+          name: highLabel, type: 'bar', barWidth: 6,
           data: h.map((b) => b.high), itemStyle: { color: '#fb7185', borderRadius: [3, 3, 0, 0] },
         },
       ],
     }
-  }, [q.data])
+  }, [q.data, lang])
 
   if (q.isLoading) return <Spinner />
-  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : 'تعذّر جلب البيانات'} />
+  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : t('تعذّر جلب البيانات')} />
   const d = q.data
   const bandClass = d.score.band === 'good' ? 'text-emerald-300' : d.score.band === 'warn' ? 'text-amber-300' : 'text-rose-300'
   const total7d = Object.values(d.severities).reduce((a, b) => a + b, 0)
@@ -59,8 +63,8 @@ export function OverviewPage() {
   const high7d = (open7d.critical ?? 0) + (open7d.high ?? 0)
   const okSources = d.statuses.filter((s) => s.state === 'ok').length
   const blocked = d.statuses.find((s) => s.name === 'crowdsec')?.detail ?? '—'
-  const installedTools = (upd.data?.tools ?? []).filter((t) => t.installed).length
-  const pendingUpdates = (upd.data?.tools ?? []).filter((t) => t.update_available).length
+  const installedTools = (upd.data?.tools ?? []).filter((x) => x.installed).length
+  const pendingUpdates = (upd.data?.tools ?? []).filter((x) => x.update_available).length
 
   return (
     <div className="space-y-5">
@@ -68,7 +72,7 @@ export function OverviewPage() {
         <Panel className="lg:col-span-1">
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-xs text-slate-500">درجة الوضع الأمني</p>
+              <p className="text-xs text-slate-500">{t('درجة الوضع الأمني')}</p>
               <p className={`mt-1 text-5xl font-black tabular-nums ${bandClass}`}>{d.score.score}</p>
               <p className={`text-sm font-bold ${bandClass}`}>{d.score.label}</p>
             </div>
@@ -78,29 +82,29 @@ export function OverviewPage() {
             <div className={`h-full rounded-full ${d.score.score >= 85 ? 'bg-emerald-400' : d.score.score >= 60 ? 'bg-amber-400' : 'bg-rose-400'}`} style={{ width: `${Math.min(100, d.score.score)}%` }} />
           </div>
           <p className="mt-3 text-[11px] leading-5 text-slate-500">
-            {d.score.formula} — تحصين الأدوات: {d.score.posture_score}، خصم: {d.score.penalty}، تنبيهات خطيرة غير معالجة (24س): {d.score.open_high_24h}
+            {d.score.formula} — {t('تحصين الأدوات: {posture}، خصم: {penalty}، تنبيهات خطيرة غير معالجة (24س): {open}', { posture: d.score.posture_score, penalty: d.score.penalty, open: d.score.open_high_24h })}
           </p>
         </Panel>
 
         <Panel className="lg:col-span-2">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat icon={<Activity className="h-4 w-4" />} label="تنبيهات 7 أيام" value={total7d} hint="كل الأحداث المطابقة" />
-            <Stat icon={<AlertTriangle className="h-4 w-4 text-orange-300" />} label="خطير + حرج (غير مُعالج)" value={high7d} hint="اضغط لعرضها" accent={high7d > 0 ? 'text-orange-300' : ''} to="/events?min_severity=high&ack=0" />
-            <Stat icon={<Ban className="h-4 w-4 text-rose-300" />} label="حماية CrowdSec" value={blocked} small hint="قرارات الحظر الحالية" />
-            <Stat icon={<Radar className="h-4 w-4 text-lime-300" />} label="مصادر تعمل" value={`${okSources}/${d.statuses.length || 7}`} hint="من كل المصادر" />
+            <Stat icon={<Activity className="h-4 w-4" />} label={t('تنبيهات 7 أيام')} value={total7d} hint={t('كل الأحداث المطابقة')} />
+            <Stat icon={<AlertTriangle className="h-4 w-4 text-orange-300" />} label={t('خطير + حرج (غير مُعالج)')} value={high7d} hint={t('اضغط لعرضها')} accent={high7d > 0 ? 'text-orange-300' : ''} to="/events?min_severity=high&ack=0" />
+            <Stat icon={<Ban className="h-4 w-4 text-rose-300" />} label={t('حماية CrowdSec')} value={blocked} small hint={t('قرارات الحظر الحالية')} />
+            <Stat icon={<Radar className="h-4 w-4 text-lime-300" />} label={t('مصادر تعمل')} value={`${okSources}/${d.statuses.length || 7}`} hint={t('من كل المصادر')} />
           </div>
           <div className="mt-3 min-w-0 border-t border-slate-800 pt-3">
             <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-              <span className="flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5 text-lime-300" /> آخر تحديث: {fmtRelative(d.time)}</span>
+              <span className="flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5 text-lime-300" /> {t('آخر تحديث: {rel}', { rel: fmtRelative(d.time) })}</span>
               <Link to="/updates" className="flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/50 px-2 py-0.5 text-slate-300 transition hover:border-lime-500/40 hover:text-lime-200">
                 <Upload className="h-3 w-3" />
                 {upd.data
-                  ? <>حزم الأدوات: {installedTools}/{upd.data.tools.length} مثبّت · {pendingUpdates > 0 ? `${pendingUpdates} تحديث متاح` : 'لا تحديثات متاحة'}</>
-                  : 'حالة الحزم والتحديثات'}
+                  ? <>{t('حزم الأدوات: {installed}/{total} مثبّت', { installed: installedTools, total: upd.data.tools.length })} · {pendingUpdates > 0 ? t('{n} تحديث متاح', { n: pendingUpdates }) : t('لا تحديثات متاحة')}</>
+                  : t('حالة الحزم والتحديثات')}
               </Link>
             </div>
             <Hint>
-              الأرقام أعلاه هي عدّاد تنبيهات الأدوات. <b>مرتفع</b> لا يعني مخترقاً بالضرورة — افتح «التنبيهات» وستجد لكل تنبيه بطاقة شرح: ما حدث، لماذا يهم، وماذا تفعل.
+              {t('الأرقام أعلاه هي عدّاد تنبيهات الأدوات.')} <b>{t('مرتفع')}</b> {t('لا يعني مخترقاً بالضرورة — افتح «التنبيهات» وستجد لكل تنبيه بطاقة شرح: ما حدث، لماذا يهم، وماذا تفعل.')}
             </Hint>
           </div>
         </Panel>
@@ -113,58 +117,58 @@ export function OverviewPage() {
               <TriangleAlert className={`mt-0.5 h-5 w-5 shrink-0 ${d.score.band === 'bad' ? 'text-rose-300' : 'text-amber-300'}`} />
               <div className="min-w-0">
                 <p className={`text-sm font-bold ${d.score.band === 'bad' ? 'text-rose-200' : 'text-amber-200'}`}>
-                  {d.score.band === 'bad' ? 'وضع خطر — ابدأ من هنا' : 'يحتاج انتباهاً — ابدأ من هنا'}
+                  {d.score.band === 'bad' ? t('وضع خطر — ابدأ من هنا') : t('يحتاج انتباهاً — ابدأ من هنا')}
                 </p>
                 <p className="mt-0.5 text-xs leading-6 text-slate-300">
-                  الدرجة {d.score.score} ({d.score.label}) · تنبيهات خطيرة/حرجة غير مُعالجة (24س): {d.score.open_high_24h}
-                  {(d.posture.summary?.fail ?? 0) > 0 && <> · فحوصات تحصين فاشلة: {d.posture.summary?.fail}</>}
+                  {t('الدرجة {score} ({label}) · تنبيهات خطيرة/حرجة غير مُعالجة (24س): {open}', { score: d.score.score, label: d.score.label, open: d.score.open_high_24h })}
+                  {(d.posture.summary?.fail ?? 0) > 0 && <>{t(' · فحوصات تحصين فاشلة: {n}', { n: d.posture.summary?.fail })}</>}
                 </p>
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2 text-xs">
               <Link to="/events?min_severity=high&ack=0" className="whitespace-nowrap rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/20">
-                التنبيهات الخطيرة غير المُعالجة ←
+                {t('التنبيهات الخطيرة غير المُعالجة ←')}
               </Link>
               {(d.posture.summary?.fail ?? 0) > 0 && (
                 <Link to="/posture?filter=fail" className="whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/20">
-                  فحوصات فاشلة ←
+                  {t('فحوصات فاشلة ←')}
                 </Link>
               )}
               <Link to="/updates" className="whitespace-nowrap rounded-lg border border-lime-500/35 bg-lime-500/10 px-3 py-1.5 font-semibold text-lime-200 hover:bg-lime-500/20">
-                حالة الحزم ←
+                {t('حالة الحزم ←')}
               </Link>
               <Link to="/services" className="whitespace-nowrap rounded-lg border border-slate-700 px-3 py-1.5 font-semibold text-slate-300 hover:bg-slate-800/60">
-                حالة الخدمات ←
+                {t('حالة الخدمات ←')}
               </Link>
             </div>
           </div>
         </div>
       )}
 
-      <Panel title="النشاط خلال 24 ساعة" hint="كل ساعة: الخط الليموني = كل التنبيهات، الأعمدة الوردية = الحرجة/الخطيرة">
+      <Panel title={t('النشاط خلال 24 ساعة')} hint={t('كل ساعة: الخط الليموني = كل التنبيهات، الأعمدة الوردية = الحرجة/الخطيرة')}>
         <Chart option={option} height={250} />
       </Panel>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Panel title="حالة المصادر" hint="كل أداة تراقب جانباً مختلفاً؛ إن توقف مصدر فستفقد رؤيته" action={<Link to="/sources" className="text-xs text-lime-300 hover:underline">التفاصيل ←</Link>}>
+        <Panel title={t('حالة المصادر')} hint={t('كل أداة تراقب جانباً مختلفاً؛ إن توقف مصدر فستفقد رؤيته')} action={<Link to="/sources" className="text-xs text-lime-300 hover:underline">{t('التفاصيل ←')}</Link>}>
           <ul className="space-y-2">
             {(d.statuses.length ? d.statuses : []).map((s) => (
               <li key={s.name} className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/70 bg-slate-950/40 px-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="text-lg">{SOURCE_ICON[s.name] ?? '🛰️'}</span>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-200">{SOURCE_LABEL[s.name] ?? s.name}</p>
+                    <p className="text-sm font-semibold text-slate-200">{sourceLabel(s.name)}</p>
                     <p className="truncate text-[11px] text-slate-500">{s.detail || '—'}</p>
                   </div>
                 </div>
                 <StateBadge state={s.state} />
               </li>
             ))}
-            {!d.statuses.length && <li className="text-sm text-slate-500">لم تُستطلع المصادر بعد — شغّل خدمة التجميع (defense-panel-collector).</li>}
+            {!d.statuses.length && <li className="text-sm text-slate-500">{t('لم تُستطلع المصادر بعد — شغّل خدمة التجميع (defense-panel-collector).')}</li>}
           </ul>
         </Panel>
 
-        <Panel title="آخر التنبيهات" hint="أحدث 8 أحداث موحّدة من كل الأدوات" action={<Link to="/events" className="text-xs text-lime-300 hover:underline">كل التنبيهات ←</Link>}>
+        <Panel title={t('آخر التنبيهات')} hint={t('أحدث 8 أحداث موحّدة من كل الأدوات')} action={<Link to="/events" className="text-xs text-lime-300 hover:underline">{t('كل التنبيهات ←')}</Link>}>
           <ul className="divide-y divide-slate-800/70">
             {d.recent.map((e) => (
               <li key={e.id}>
@@ -183,18 +187,18 @@ export function OverviewPage() {
             ))}
             {!d.recent.length && (
               <li className="py-6 text-center text-sm text-slate-500">
-                لا تنبيهات بعد. إن كانت الأدوات تعمل فهذا هدوء، وإن توقّف مصدر فسترى ذلك في «المصادر».
+                {t('لا تنبيهات بعد. إن كانت الأدوات تعمل فهذا هدوء، وإن توقّف مصدر فسترى ذلك في «المصادر».')}
               </li>
             )}
           </ul>
         </Panel>
       </div>
 
-      <Panel title="كيف تقرأ هذه الصفحة؟" hint="ثلاث قواعد سريعة تحوّل الأرقام إلى قرار">
+      <Panel title={t('كيف تقرأ هذه الصفحة؟')} hint={t('ثلاث قواعد سريعة تحوّل الأرقام إلى قرار')}>
         <div className="grid gap-3 text-xs leading-6 text-slate-400 md:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"><b className="text-slate-200">1) درجة الوضع</b><br />تبدأ من تحصين الأدوات (الخدمات التي تعمل كنسبة) وتُخصم 4 لكل تنبيه خطير/حرج غير مُعالج خلال 24 ساعة. عالج التنبيهات لترتفع الدرجة.</div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"><b className="text-slate-200">2) الألوان</b><br />حرج (أحمر داكن) = تصرّف فوراً. عالي = تحقيق سريع. متوسط = راجع. منخفض/معلومات = سياق.</div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"><b className="text-slate-200">3) الشرح</b><br />لكل تنبيه بطاقة «ما حدث / لماذا يهم / ماذا تفعل» مع احتمال الإنذار الكاذب. اقرأها قبل التصرّف.</div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"><b className="text-slate-200">{t('1) درجة الوضع')}</b><br />{t('تبدأ من تحصين الأدوات (الخدمات التي تعمل كنسبة) وتُخصم 4 لكل تنبيه خطير/حرج غير مُعالج خلال 24 ساعة. عالج التنبيهات لترتفع الدرجة.')}</div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"><b className="text-slate-200">{t('2) الألوان')}</b><br />{t('حرج (أحمر داكن) = تصرّف فوراً. عالي = تحقيق سريع. متوسط = راجع. منخفض/معلومات = سياق.')}</div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3"><b className="text-slate-200">{t('3) الشرح')}</b><br />{t('لكل تنبيه بطاقة «ما حدث / لماذا يهم / ماذا تفعل» مع احتمال الإنذار الكاذب. اقرأها قبل التصرّف.')}</div>
         </div>
       </Panel>
     </div>

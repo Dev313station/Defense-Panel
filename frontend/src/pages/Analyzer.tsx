@@ -7,18 +7,20 @@ import type { AnalyzeResult, EventItem } from '../types'
 import { ErrorBox, Hint, Panel, Spinner } from '../components/Cards'
 import { SeverityBadge } from '../components/Badges'
 import { CommandList } from '../components/Commands'
-import { SOURCE_LABEL, prettyJson } from '../lib/format'
+import { prettyJson, sourceLabel } from '../lib/format'
+import { locale, useT } from '../i18n'
 
 const MAX_CHARS = 20000
 
-const VERDICT_UI: Record<AnalyzeResult['verdict'], { box: string; icon: typeof ShieldCheck; title: string }> = {
-  malicious: { box: 'border-rose-500/40 bg-rose-500/[0.07] text-rose-200', icon: ShieldX, title: 'خطر' },
-  suspicious: { box: 'border-orange-500/40 bg-orange-500/[0.07] text-orange-200', icon: ShieldAlert, title: 'مشبوه' },
-  review: { box: 'border-amber-500/35 bg-amber-500/[0.06] text-amber-200', icon: ShieldAlert, title: 'يحتاج مراجعة' },
-  clean: { box: 'border-emerald-500/35 bg-emerald-500/[0.06] text-emerald-200', icon: ShieldCheck, title: 'لا مؤشرات واضحة' },
+const VERDICT_UI: Record<AnalyzeResult['verdict'], { box: string; icon: typeof ShieldCheck; k: string }> = {
+  malicious: { box: 'border-rose-500/40 bg-rose-500/[0.07] text-rose-200', icon: ShieldX, k: 'خطر' },
+  suspicious: { box: 'border-orange-500/40 bg-orange-500/[0.07] text-orange-200', icon: ShieldAlert, k: 'مشبوه' },
+  review: { box: 'border-amber-500/35 bg-amber-500/[0.06] text-amber-200', icon: ShieldAlert, k: 'يحتاج مراجعة' },
+  clean: { box: 'border-emerald-500/35 bg-emerald-500/[0.06] text-emerald-200', icon: ShieldCheck, k: 'لا مؤشرات واضحة' },
 }
 
 export function AnalyzerPage() {
+  const { t, lang } = useT()
   const [params] = useSearchParams()
   const eventId = params.get('event') ? Number(params.get('event')) : null
   const [text, setText] = useState('')
@@ -26,7 +28,7 @@ export function AnalyzerPage() {
   const prefilled = useRef<number | null>(null)
 
   const ev = useQuery({
-    queryKey: ['event', eventId],
+    queryKey: ['event', eventId, lang],
     queryFn: () => api<EventItem>(`/api/events/${eventId}`),
     enabled: !!eventId,
   })
@@ -58,30 +60,30 @@ export function AnalyzerPage() {
   return (
     <div className="space-y-4">
       <Panel
-        title="محلّل نتائج الفحص"
-        hint="الصق أي مخرجات (osquery، ss، ps، nmap، تقرير AIDE، سجل Falco…) واحصل على حكم وتوصيات وأوامر جاهزة للنسخ — قواعد حتمية محلية بلا نموذج ولا إرسال خارج الجهاز"
+        title={t('محلّل نتائج الفحص')}
+        hint={t('الصق أي مخرجات (osquery، ss، ps، nmap، تقرير AIDE، سجل Falco…) واحصل على حكم وتوصيات وأوامر جاهزة للنسخ — قواعد حتمية محلية بلا نموذج ولا إرسال خارج الجهاز')}
         action={
           eventId && ev.data ? (
             <span className="rounded-full border border-slate-800 bg-slate-900/60 px-2.5 py-1 text-[11px] text-slate-400">
-              سياق الحدث: {SOURCE_LABEL[ev.data.source] ?? ev.data.source}
+              {t('سياق الحدث: {src}', { src: sourceLabel(ev.data.source) })}
             </span>
           ) : undefined
         }
       >
-        {eventId && ev.isLoading && <Spinner label="جارٍ تحميل سياق الحدث…" />}
-        {eventId && ev.error && <ErrorBox message={ev.error instanceof Error ? ev.error.message : 'تعذّر تحميل الحدث'} />}
+        {eventId && ev.isLoading && <Spinner label={t('جارٍ تحميل سياق الحدث…')} />}
+        {eventId && ev.error && <ErrorBox message={ev.error instanceof Error ? ev.error.message : t('تعذّر تحميل الحدث')} />}
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           dir="ltr"
           spellCheck={false}
-          placeholder="الصق هنا مخرجات الفحص…"
+          placeholder={t('الصق هنا مخرجات الفحص…')}
           className="h-56 w-full resize-y rounded-xl border border-slate-800 bg-black/60 p-3 text-left font-mono text-[12px] leading-6 text-slate-200 outline-none focus:border-lime-500/50"
         />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
           <span className={`text-[11px] ${tooLong ? 'text-rose-300' : 'text-slate-500'}`}>
-            {text.length.toLocaleString('ar')} / {MAX_CHARS.toLocaleString('ar')} حرف
-            {tooLong && ' — اقتصر على المخرجات المهمة'}
+            {t('{n} / {max} حرف', { n: text.length.toLocaleString(locale()), max: MAX_CHARS.toLocaleString(locale()) })}
+            {tooLong && t(' — اقتصر على المخرجات المهمة')}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -89,7 +91,7 @@ export function AnalyzerPage() {
               onClick={() => { setText(''); setResult(null) }}
               className="flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800/60"
             >
-              <Eraser className="h-3.5 w-3.5" /> تفريغ
+              <Eraser className="h-3.5 w-3.5" /> {t('تفريغ')}
             </button>
             <button
               type="button"
@@ -97,24 +99,24 @@ export function AnalyzerPage() {
               disabled={!text.trim() || tooLong || run.isPending}
               className="flex items-center gap-1.5 rounded-lg bg-lime-400 px-4 py-2 text-xs font-bold text-black hover:bg-lime-300 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <ScanSearch className="h-3.5 w-3.5" /> {run.isPending ? 'جارٍ التحليل…' : 'حلّل النتائج'}
+              <ScanSearch className="h-3.5 w-3.5" /> {run.isPending ? t('جارٍ التحليل…') : t('حلّل النتائج')}
             </button>
           </div>
         </div>
-        {run.error && <div className="mt-3"><ErrorBox message={run.error instanceof Error ? run.error.message : 'فشل التحليل'} /></div>}
+        {run.error && <div className="mt-3"><ErrorBox message={run.error instanceof Error ? run.error.message : t('فشل التحليل')} /></div>}
       </Panel>
 
       {result && <ResultCard result={result} />}
 
       <Hint>
-        المحلّل يطابق أنماطاً معروفة فقط (صدفة عكسية، تنفيذ مُبهم، استمرارية، منافذ عامة…) ويقرأ بطاقات osquery JSON فيستخرج منها حقول العملية (المستخدم/uid، الأب، المجلد، سطر الأمر) بدل التخمين من النص. <b>نتيجة «نظيفة» لا تعني السلامة الكاملة</b>،
-        والأوامر تُنسخ وتُنفّذ بيدك — لا ينفّذ اللوحة شيء منها.
+        {t('المحلّل يطابق أنماطاً معروفة فقط (صدفة عكسية، تنفيذ مُبهم، استمرارية، منافذ عامة…) ويقرأ بطاقات osquery JSON فيستخرج منها حقول العملية (المستخدم/uid، الأب، المجلد، سطر الأمر) بدل التخمين من النص.')} <b>{t('نتيجة «نظيفة» لا تعني السلامة الكاملة')}</b>{t('، والأوامر تُنسخ وتُنفّذ بيدك — لا ينفّذ اللوحة شيء منها.')}
       </Hint>
     </div>
   )
 }
 
 function ResultCard({ result }: { result: AnalyzeResult }) {
+  const { t } = useT()
   const ui = VERDICT_UI[result.verdict] ?? VERDICT_UI.review
   const Icon = ui.icon
   return (
@@ -123,7 +125,7 @@ function ResultCard({ result }: { result: AnalyzeResult }) {
         <div className="flex flex-wrap items-start gap-3">
           <Icon className="mt-0.5 h-6 w-6 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold">{ui.title} — {result.verdict_label}</p>
+            <p className="text-sm font-bold">{t(ui.k)} — {result.verdict_label}</p>
             <p className="mt-1 text-xs leading-6 text-slate-200">{result.summary}</p>
           </div>
           <SeverityBadge severity={result.risk} />
@@ -131,7 +133,7 @@ function ResultCard({ result }: { result: AnalyzeResult }) {
       </div>
 
       {result.findings.length > 0 && (
-        <Panel title={`المؤشرات (${result.findings.length})`} hint="مرتبة من الأخطر إلى الأقل">
+        <Panel title={t('المؤشرات ({n})', { n: result.findings.length })} hint={t('مرتبة من الأخطر إلى الأقل')}>
           <ul className="space-y-3">
             {result.findings.map((f) => (
               <li key={f.id} className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
@@ -146,8 +148,8 @@ function ResultCard({ result }: { result: AnalyzeResult }) {
                     ))}
                   </ul>
                 )}
-                <p className="mt-2 text-xs leading-6 text-slate-300"><b className="text-slate-200">لماذا يهم: </b>{f.why}</p>
-                <p className="mt-1 text-xs leading-6 text-emerald-100/90"><b>ماذا تفعل: </b>{f.action}</p>
+                <p className="mt-2 text-xs leading-6 text-slate-300"><b className="text-slate-200">{t('لماذا يهم:')} </b>{f.why}</p>
+                <p className="mt-1 text-xs leading-6 text-emerald-100/90"><b>{t('ماذا تفعل:')} </b>{f.action}</p>
               </li>
             ))}
           </ul>
@@ -155,12 +157,12 @@ function ResultCard({ result }: { result: AnalyzeResult }) {
       )}
 
       {result.commands.length > 0 && (
-        <Panel title="أوامر الفحص/الإنهاء" hint="زر نسخ فقط — نفّذها في طرفيتك وتحقّق قبل أي أمر خطِر">
-          <CommandList commands={result.commands} title="أوامر مقترحة" />
+        <Panel title={t('أوامر الفحص/الإنهاء')} hint={t('زر نسخ فقط — نفّذها في طرفيتك وتحقّق قبل أي أمر خطِر')}>
+          <CommandList commands={result.commands} title={t('أوامر مقترحة')} />
         </Panel>
       )}
 
-      <Panel title="الخطوات التالية">
+      <Panel title={t('الخطوات التالية')}>
         <ul className="list-inside list-disc space-y-1.5 text-xs leading-6 text-slate-300">
           {result.next_steps.map((s, i) => <li key={i}>{s}</li>)}
         </ul>

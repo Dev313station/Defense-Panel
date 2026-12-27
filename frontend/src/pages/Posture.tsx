@@ -7,17 +7,19 @@ import type { CheckStatus, PosturePayload } from '../types'
 import { CheckBadge } from '../components/Badges'
 import { ErrorBox, Hint, Panel, Spinner } from '../components/Cards'
 import { fmtTime } from '../lib/format'
+import { useT } from '../i18n'
 
 const STATUS_ORDER: Record<CheckStatus, number> = { fail: 0, warn: 1, ok: 2 }
 
 export function PosturePage() {
+  const { t, lang } = useT()
   const [params] = useSearchParams()
   const urlFilter = params.get('filter')
   const [filter, setFilter] = useState<'' | CheckStatus>(
     urlFilter === 'fail' || urlFilter === 'warn' || urlFilter === 'ok' ? urlFilter : '',
   )
   const q = useQuery({
-    queryKey: ['posture'],
+    queryKey: ['posture', lang],
     queryFn: () => api<PosturePayload>('/api/posture'),
     refetchInterval: 60_000,
   })
@@ -29,7 +31,7 @@ export function PosturePage() {
   }, [q.data, filter])
 
   if (q.isLoading) return <Spinner />
-  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : 'تعذّر جلب فحوصات التحصين'} />
+  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : t('تعذّر جلب فحوصات التحصين')} />
 
   const d = q.data
   const s = d.summary
@@ -44,19 +46,19 @@ export function PosturePage() {
               {d.score >= 60 ? <ShieldCheck className="h-7 w-7" /> : <ShieldAlert className="h-7 w-7" />}
             </div>
             <div>
-              <p className="text-xs text-slate-500">درجة التحصين</p>
+              <p className="text-xs text-slate-500">{t('درجة التحصين')}</p>
               <p className={`text-4xl font-black tabular-nums ${scoreColor}`}>{d.score}%</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <button onClick={() => setFilter('')} className={`rounded-full border px-3 py-1.5 ${filter === '' ? 'border-lime-500/50 bg-lime-500/10 text-lime-200' : 'border-slate-700 text-slate-400'}`}>الكل {(s.ok + s.warn + s.fail)}</button>
-            <button onClick={() => setFilter('fail')} className={`rounded-full border px-3 py-1.5 ${filter === 'fail' ? 'border-rose-500/50 bg-rose-500/10 text-rose-200' : 'border-slate-700 text-slate-400'}`}>فشل {s.fail}</button>
-            <button onClick={() => setFilter('warn')} className={`rounded-full border px-3 py-1.5 ${filter === 'warn' ? 'border-amber-500/50 bg-amber-500/10 text-amber-200' : 'border-slate-700 text-slate-400'}`}>تحذير {s.warn}</button>
-            <button onClick={() => setFilter('ok')} className={`rounded-full border px-3 py-1.5 ${filter === 'ok' ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>سليم {s.ok}</button>
+            <button onClick={() => setFilter('')} className={`rounded-full border px-3 py-1.5 ${filter === '' ? 'border-lime-500/50 bg-lime-500/10 text-lime-200' : 'border-slate-700 text-slate-400'}`}>{t('الكل')} {(s.ok + s.warn + s.fail)}</button>
+            <button onClick={() => setFilter('fail')} className={`rounded-full border px-3 py-1.5 ${filter === 'fail' ? 'border-rose-500/50 bg-rose-500/10 text-rose-200' : 'border-slate-700 text-slate-400'}`}>{t('فشل')} {s.fail}</button>
+            <button onClick={() => setFilter('warn')} className={`rounded-full border px-3 py-1.5 ${filter === 'warn' ? 'border-amber-500/50 bg-amber-500/10 text-amber-200' : 'border-slate-700 text-slate-400'}`}>{t('تحذير')} {s.warn}</button>
+            <button onClick={() => setFilter('ok')} className={`rounded-full border px-3 py-1.5 ${filter === 'ok' ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{t('سليم')} {s.ok}</button>
           </div>
         </div>
         <p className="mt-3 text-[11px] text-slate-500">
-          آخر فحص: {fmtTime(d.checked_at ?? d.updated_at)} — الدرجة = نسبة الفحوصات السليمة. الفحوصات «فشل» أولوية أولى للإصلاح.
+          {t('آخر فحص: {time} — الدرجة = نسبة الفحوصات السليمة. الفحوصات «فشل» أولوية أولى للإصلاح.', { time: fmtTime(d.checked_at ?? d.updated_at) })}
         </p>
       </Panel>
 
@@ -81,13 +83,13 @@ export function PosturePage() {
             <p dir="ltr" className="mt-2 text-left font-mono text-[10px] text-slate-600">{c.id}</p>
           </article>
         ))}
-        {!checks.length && <p className="py-8 text-center text-sm text-slate-500">لا فحوصات مطابقة للفلتر.</p>}
+        {!checks.length && <p className="py-8 text-center text-sm text-slate-500">{t('لا فحوصات مطابقة للفلتر.')}</p>}
       </div>
 
       <Hint>
-        اللوحة <b>لا تُصلح</b> شيئاً تلقائياً عمداً: كل فحص يعرض ما وجده وماذا تفعل. بعد الإصلاح أعد تشغيل خدمة المجمّع
-        (<code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">sudo systemctl restart defense-panel-collector</code>)
-        ليتحدّث الملخّص.
+        {t('اللوحة')} <b>{t('لا تُصلح')}</b> {t('شيئاً تلقائياً عمداً: كل فحص يعرض ما وجده وماذا تفعل. بعد الإصلاح أعد تشغيل خدمة المجمّع (')}
+        <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">sudo systemctl restart defense-panel-collector</code>
+        {t(') ليتحدّث الملخّص.')}
       </Hint>
     </div>
   )

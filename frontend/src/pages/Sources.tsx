@@ -4,17 +4,19 @@ import { api } from '../api'
 import type { SourceStatus } from '../types'
 import { ErrorBox, Hint, Panel, Spinner } from '../components/Cards'
 import { StateBadge } from '../components/Badges'
-import { SOURCE_ICON, SOURCE_LABEL, fmtRelative, fmtTime } from '../lib/format'
+import { SOURCE_ICON, fmtRelative, fmtTime, sourceLabel } from '../lib/format'
+import { useT } from '../i18n'
 
 export function SourcesPage() {
+  const { t, lang } = useT()
   const q = useQuery({
-    queryKey: ['sources'],
+    queryKey: ['sources', lang],
     queryFn: () => api<{ sources: SourceStatus[] }>('/api/sources'),
     refetchInterval: 15_000,
   })
 
   if (q.isLoading) return <Spinner />
-  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : 'تعذّر جلب حالة المصادر'} />
+  if (q.error || !q.data) return <ErrorBox message={q.error instanceof Error ? q.error.message : t('تعذّر جلب حالة المصادر')} />
 
   const list = q.data.sources
   const okCount = list.filter((s) => s.state === 'ok').length
@@ -22,11 +24,11 @@ export function SourcesPage() {
   return (
     <div className="space-y-4">
       <Panel
-        title={`حالة الأدوات (${okCount}/${list.length} تعمل)`}
-        hint="كل مصدر يراقب زاوية مختلفة. «متدهور» يعني الملف موجود لكن لم تصل أحداث جديدة من مدة، و«متوقف» يعني الخدمة أو ملفها غائب."
+        title={t('حالة الأدوات ({ok}/{total} تعمل)', { ok: okCount, total: list.length })}
+        hint={t('كل مصدر يراقب زاوية مختلفة. «متدهور» يعني الملف موجود لكن لم تصل أحداث جديدة من مدة، و«متوقف» يعني الخدمة أو ملفها غائب.')}
         action={
           <button onClick={() => q.refetch()} className="flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:border-lime-500/50 hover:text-lime-200">
-            <RefreshCw className={`h-3.5 w-3.5 ${q.isFetching ? 'animate-spin' : ''}`} /> تحديث
+            <RefreshCw className={`h-3.5 w-3.5 ${q.isFetching ? 'animate-spin' : ''}`} /> {t('تحديث')}
           </button>
         }
       >
@@ -37,7 +39,7 @@ export function SourcesPage() {
                 <div className="flex items-center gap-2.5">
                   <span className="text-xl">{SOURCE_ICON[s.name] ?? '🛰️'}</span>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-100">{s.label ?? SOURCE_LABEL[s.name] ?? s.name}</h3>
+                    <h3 className="text-sm font-bold text-slate-100">{s.label ?? sourceLabel(s.name)}</h3>
                     <p className="text-[11px] text-slate-500">{s.purpose ?? ''}</p>
                   </div>
                 </div>
@@ -46,11 +48,11 @@ export function SourcesPage() {
               <p className="mt-3 rounded-lg bg-slate-900/60 p-2 text-xs leading-6 text-slate-300">{s.detail || '—'}</p>
               <dl className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-500">
                 <div>
-                  <dt>آخر استطلاع</dt>
+                  <dt>{t('آخر استطلاع')}</dt>
                   <dd className="text-slate-300" title={fmtTime(s.last_poll)}>{fmtRelative(s.last_poll)}</dd>
                 </div>
                 <div>
-                  <dt>آخر حدث</dt>
+                  <dt>{t('آخر حدث')}</dt>
                   <dd className="text-slate-300" title={fmtTime(s.last_event_ts)}>{fmtRelative(s.last_event_ts)}</dd>
                 </div>
               </dl>
@@ -63,9 +65,11 @@ export function SourcesPage() {
       </Panel>
 
       <Hint>
-        إن كان مصدر <b>متوقفاً</b>: تحقّق من خدمته على الجهاز (<code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">systemctl status falco suricata crowdsec opensnitchd</code>)
-        ثم شاهد سجلّ المجمّع (<code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">journalctl -u defense-panel-collector -n 50</code>).
-        غياب التنبيهات من مصدر متوقف لا يعني الأمان — يعني فقدان الرؤية.
+        {t('إن كان مصدر')} <b>{t('متوقفاً')}</b>{t(': تحقّق من خدمته على الجهاز (')}
+        <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">systemctl status falco suricata crowdsec opensnitchd</code>
+        {t(') ثم شاهد سجلّ المجمّع (')}
+        <code dir="ltr" className="rounded bg-slate-800 px-1 text-lime-200">journalctl -u defense-panel-collector -n 50</code>
+        {t('). غياب التنبيهات من مصدر متوقف لا يعني الأمان — يعني فقدان الرؤية.')}
       </Hint>
     </div>
   )
