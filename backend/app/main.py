@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import analyzer, config, db, notify, parsers, posture, scanner, services, updates, version
+from . import analyzer, config, db, i18n, notify, parsers, posture, scanner, services, updates, version
 from .insights import store as insights
 
 log = logging.getLogger("api")
@@ -78,8 +78,8 @@ def require_token(authorization: str | None = Header(default=None), x_dp_token: 
         raise HTTPException(status_code=401, detail="توكن غير صالح")
 
 
-def _enrich_many(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [insights.enrich(dict(e)) for e in items]
+def _enrich_many(items: list[dict[str, Any]], lang: str = "ar") -> list[dict[str, Any]]:
+    return [insights.enrich(dict(e), lang) for e in items]
 
 
 def _security_score(posture_payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -110,7 +110,7 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/api/overview", dependencies=[Depends(require_token)])
-def overview() -> dict[str, Any]:
+def overview(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     post = db.get_posture()
     return {
         "time": parsers.now_iso(),
@@ -119,7 +119,7 @@ def overview() -> dict[str, Any]:
         "open_severities": db.counts_by("severity", hours=24 * 7, ack=False),
         "sources": db.counts_by("source", hours=24 * 7),
         "histogram": db.histogram(hours=24),
-        "recent": _enrich_many(db.recent_events(8)),
+        "recent": _enrich_many(db.recent_events(8), lang),
         "statuses": db.get_source_status(),
         "posture": {"summary": (post or {}).get("summary"), "checks": (post or {}).get("checks", [])},
     }
@@ -130,18 +130,20 @@ def events(
     source: str | None = None, severity: str | None = None, q: str | None = None,
     ack: str | None = None, min_severity: str | None = None,
     limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
+    lang: str = Depends(i18n.get_lang),
 ) -> dict[str, Any]:
     total, items = db.list_events(
         source=source, severity=severity, q=q, ack=ack, min_severity=min_severity,
         limit=limit, offset=offset,
     )
-    return {"total": total, "limit": limit, "offset": offset, "items": _enrich_many(items)}
+    return {"total": total, "limit": limit, "offset": offset, "items": _enrich_many(items, lang)}
 
 
 @app.get("/api/events/export", dependencies=[Depends(require_token)])
 def events_export(
     format: str = "json", source: str | None = None, severity: str | None = None,
     q: str | None = None, ack: str | None = None, min_severity: str | None = None,
+    lang: str = Depends(i18n.get_lang),
 ) -> Any:
     fmt = (format or "json").lower()
     if fmt not in ("json", "csv"):
@@ -150,7 +152,7 @@ def events_export(
         source=source, severity=severity, q=q, ack=ack, min_severity=min_severity,
         limit=EXPORT_CAP, offset=0,
     )
-    items = _enrich_many(items)
+    items = _enrich_many(items, lang)
     if fmt == "json":
         return {"total": total, "returned": len(items), "capped": total > len(items), "items": items}
     cols = ("id", "ts", "severity", "source", "rule_id", "title", "summary", "entity", "ack", "insight_key")
@@ -168,11 +170,11 @@ def events_export(
 
 
 @app.get("/api/events/{event_id}", dependencies=[Depends(require_token)])
-def event_detail(event_id: int) -> dict[str, Any]:
+def event_detail(event_id: int, lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     ev = db.get_event(event_id)
     if not ev:
         raise HTTPException(status_code=404, detail="التنبيه غير موجود")
-    return insights.enrich(ev)
+    return insights.enrich(ev, lang)
 
 
 @app.post("/api/events/{event_id}/ack", dependencies=[Depends(require_token)])
@@ -257,13 +259,13 @@ def get_posture() -> dict[str, Any]:
 
 
 @app.get("/api/insights", dependencies=[Depends(require_token)])
-def all_insights() -> dict[str, Any]:
-    return {"insights": insights.all()}
+def all_insights(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    return {"insights": insights.all(lang)}
 
 
 @app.get("/api/guides", dependencies=[Depends(require_token)])
-def guides() -> dict[str, Any]:
-    return {"guides": insights.guides()}
+def guides(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    return {"guides": insights.guides(lang)}
 
 
 @app.post("/api/scan", dependencies=[Depends(require_token)])

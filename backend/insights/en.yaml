@@ -1,0 +1,442 @@
+# Insight explanations (English). Mirrors ar.yaml: same keys, sources and match patterns.
+# Fields: key, source, match.any (text matched against rule_id/title), name, what, why,
+# false_positive (low|medium|high), action, risk (critical|high|medium|low|info)
+guides_note: "Order matters: first match wins. Keep generic rules last."
+
+insights:
+  # ---------------- Falco ----------------
+  - key: falco.selftest
+    source: [falco]
+    match: {any: ["defense panel selftest"]}
+    name: "Panel self-test"
+    what: "The self-test rule fired because someone (you) touched /tmp/.defense-panel-selftest."
+    why: "This is not an attack; it confirms the Falco → log → panel chain works end to end."
+    false_positive: "low"
+    action: "Nothing needed. If it fires on its own without you touching the file, find out who did."
+    risk: "info"
+
+  - key: falco.shell_spawned
+    source: [falco]
+    match: {any: ["shell spawned", "terminal shell", "spawned process", "untrusted shell"]}
+    name: "Shell spawned in an unusual context"
+    what: "A process spawned a /bin/sh or bash shell. This is what an attacker normally does when running remote commands."
+    why: "If it was not you or a known terminal tool, malware may be running commands and giving a remote party control."
+    false_positive: "medium"
+    action: "Open the details and read proc.pname and proc.cmdline: who is the parent? Browser, mail client or an odd script → stop the process and investigate."
+    risk: "high"
+    commands:
+      - {label: "Process details", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "Exact process card (user, parent, directory, command line) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "Actual executable file of the process", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "Files and sockets opened by the process", cmd: "sudo lsof -p {pid}"}
+      - {label: "Process environment (runtime variables)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "Process tree (parent and children)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "Parent and connections (all states)", cmd: "sudo ss -tunap | grep -w {pid}"}
+      - {label: "Full Falco log for this pid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "Terminate the process (verify first)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.read_sensitive
+    source: [falco]
+    match: {any: ["read sensitive file", "sensitive file"]}
+    name: "Sensitive file read (e.g. /etc/shadow)"
+    what: "An unauthorized process tried to open a file holding credentials."
+    why: "Password theft or privilege escalation usually starts by reading /etc/shadow or SSH keys."
+    false_positive: "medium"
+    action: "Check the process and its parent: tools like passwd/sudo are expected; anything else → investigate and kill the process."
+    risk: "high"
+    commands:
+      - {label: "Who opened the file (process)", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "Exact process card (user, parent, directory, command line) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "The file in question", cmd: "ls -l {path}"}
+      - {label: "Hash of the sensitive file", cmd: "sudo sha256sum {entity}"}
+      - {label: "Actual executable file of the process", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "Executable memory regions / deleted files", cmd: "sudo grep -E 'rwx|memfd|deleted' /proc/{pid}/maps"}
+      - {label: "Full Falco log for this pid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "Terminate the process (verify first)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.write_below
+    source: [falco]
+    match: {any: ["write below", "file integrity", "modify binary", "write to /etc", "file created"]}
+    name: "Write to a sensitive system path"
+    what: "A process wrote/modified a file under system paths (/etc, /bin, /usr)."
+    why: "Stealth installation or changing startup files (persistence) happens here."
+    false_positive: "medium"
+    action: "If you are not installing a package or editing config yourself, trace the process via ps and scan the file with yr scan."
+    risk: "high"
+    commands:
+      - {label: "Process details", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "Exact process card (user, parent, directory, command line) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "Modified file", cmd: "stat {entity}"}
+      - {label: "Hash of the modified file", cmd: "sudo sha256sum {entity}"}
+      - {label: "Scan the file with YARA-X", cmd: "yr scan {entity}"}
+      - {label: "systemd timers (common persistence)", cmd: "systemctl list-timers --all"}
+      - {label: "SSH keys directory and system units", cmd: "ls -la ~/.ssh /etc/systemd/system"}
+      - {label: "Preloaded libraries (LD_PRELOAD)", cmd: "sudo cat /etc/ld.so.preload"}
+      - {label: "Full Falco log for this pid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "Terminate the process (verify first)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.outbound
+    source: [falco]
+    match: {any: ["outbound connection", "unexpected outbound", "network connection"]}
+    name: "Outbound network connection from a process"
+    what: "A process opened an unexpected outbound connection."
+    why: "It may be C2 (command and control) traffic or data exfiltration."
+    false_positive: "medium"
+    action: "Identify the process and destination. A shell or language interpreter → high risk. Cross-check the destination in DNS and Suricata logs."
+    risk: "high"
+
+  - key: falco.container
+    source: [falco]
+    match: {any: ["container", "k8s", "kube"]}
+    name: "Container activity"
+    what: "Activity inside/around a container (exec, privileges, interaction)."
+    why: "Compromised containers may try to escape to the host."
+    false_positive: "medium"
+    action: "Check the container (podman/docker ps) and whether it is expected. If you do not run containers → investigate."
+    risk: "medium"
+
+  - key: falco.privilege
+    source: [falco]
+    match: {any: ["privilege", "sudo", "setuid", "cap_", "elevat"]}
+    name: "Privilege elevation/use"
+    what: "A process elevated or used high privileges."
+    why: "Any unexpected privilege escalation after compromise counts as escalation."
+    false_positive: "medium"
+    action: "Compare with your own commands (sudo). If unexpected, review sudoers and journald logs."
+    risk: "high"
+
+  - key: falco.package_mgmt
+    source: [falco]
+    match: {any: ["package", "apt", "dpkg", "install"]}
+    name: "Package management tool running"
+    what: "A package install/update tool executed (apt, dpkg)."
+    why: "An attacker may use it to install tools or backdoors."
+    false_positive: "medium"
+    action: "If you are not installing a package right now → inspect the command, kill it, and remove what it installed."
+    risk: "medium"
+
+  - key: falco.netcat
+    source: [falco]
+    match: {any: ["netcat", "ncat", "socat", "reverse shell", "backdoor"]}
+    name: "Reverse shell / netcat tool"
+    what: "netcat/ncat/socat or something resembling a reverse shell was started."
+    why: "Classic evidence of remote control of the machine."
+    false_positive: "low"
+    action: "Kill the process immediately, isolate the network if needed, and find out who started it and who it talked to."
+    risk: "critical"
+    commands:
+      - {label: "All current connections", cmd: "sudo ss -tunp | grep -E 'ESTAB|LISTEN'"}
+      - {label: "Process details", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "Exact process card (user, parent, directory, command line) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "Actual executable file of the process", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "Files and sockets opened by the process", cmd: "sudo lsof -p {pid}"}
+      - {label: "Process environment (runtime variables)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "Process tree (parent and children)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "Executable memory regions / deleted files", cmd: "sudo grep -E 'rwx|memfd|deleted' /proc/{pid}/maps"}
+      - {label: "Full Falco log for this pid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "Terminate the process (verify first)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.dump_memory
+    source: [falco]
+    match: {any: ["memfd", "memfd_create", "dump", "ptrace", "process_vm_readv"]}
+    name: "Memory dumping / reading another process"
+    what: "A process read another process's memory or created an in-memory executable file."
+    why: "A common technique to run fileless malware without anything on disk."
+    false_positive: "low"
+    action: "Inspect the process immediately (ps -ef --forest) and isolate the machine if it is unknown."
+    risk: "critical"
+
+  - key: falco.generic
+    source: [falco]
+    match: {any: []}
+    name: "Behavioral event from Falco"
+    what: "A Falco rule fired for a system event not yet mapped in the insight table."
+    why: "Falco watches syscalls and compares them against behavioral rules."
+    false_positive: "medium"
+    action: "Read output and output_fields in the details, then decide: identify the process, parent and file in question."
+    risk: "medium"
+
+  # ---------------- Suricata ----------------
+  - key: suricata.scan
+    source: [suricata]
+    match: {any: ["scan", "nmap", "portscan", "recon"]}
+    name: "Port scan / reconnaissance"
+    what: "Traffic resembling a port scan or reconnaissance from a specific address."
+    why: "Scanning is a reconnaissance step before an attack; on your LAN it means a peer probing you."
+    false_positive: "medium"
+    action: "Identify the source address: a device on your network? A legitimate scan you ran? If unknown → block it via CrowdSec."
+    risk: "medium"
+    commands:
+      - {label: "Source address", cmd: "ip route get {src}"}
+      - {label: "Listening ports", cmd: "sudo ss -tulpn"}
+      - {label: "Block the source for 24 hours", cmd: "sudo cscli decisions add --ip {src} --duration 24h", danger: true}
+
+  - key: suricata.exploit
+    source: [suricata]
+    match: {any: ["exploit", "overflow", "injection", "rce", "cve", "shellcode"]}
+    name: "Exploitation attempt"
+    what: "Traffic matching a known exploitation signature."
+    why: "Someone is trying to compromise a service on your machine."
+    false_positive: "low"
+    action: "Confirm the targeted service is still needed and up to date; read the full log and temporarily stop the service if you do not need it."
+    risk: "critical"
+    commands:
+      - {label: "Listening services", cmd: "sudo ss -tulpn"}
+      - {label: "Latest Suricata alerts", cmd: "sudo tail -n 30 /var/log/defense-panel/suricata/eve.json"}
+      - {label: "Is the address in use?", cmd: "ip route get {src}"}
+
+  - key: suricata.c2
+    source: [suricata]
+    match: {any: ["trojan", "c2", "malware", "command and control", "backdoor", "bot"]}
+    name: "Connection to command-and-control / malware"
+    what: "Traffic resembling a C2 connection or a known malware signature."
+    why: "It may mean your machine is infected or talking to a control server."
+    false_positive: "low"
+    action: "Isolate the network temporarily, inspect the connecting process (osquery/OpenSnitch), and scan files with YARA-X."
+    risk: "critical"
+    commands:
+      - {label: "Current connections", cmd: "sudo ss -tnp state established"}
+      - {label: "Is the address in use?", cmd: "ip route get {dst}"}
+      - {label: "Latest Falco events", cmd: "sudo journalctl -u falco-modern-bpf -n 40 --no-pager"}
+
+  - key: suricata.policy
+    source: [suricata]
+    match: {any: ["policy", "user-agent", "dns", "suspicious", "obfuscated"]}
+    name: "Suspicious network policy/behavior"
+    what: "Traffic that is not exploitation by itself but breaks the usual pattern (smoke before fire)."
+    why: "Policy alerts can reveal unexpected tools or activity."
+    false_positive: "high"
+    action: "Check timing and context: was it you who generated the traffic? If it repeats without explanation, investigate."
+    risk: "low"
+
+  - key: suricata.generic
+    source: [suricata]
+    match: {any: []}
+    name: "Network alert (Suricata)"
+    what: "Traffic matched a Suricata signature rule."
+    why: "Suricata matches packets on the network against ET Open rules."
+    false_positive: "medium"
+    action: "Open the details: source, destination, protocol and signature. Judge based on whether you expect the traffic."
+    risk: "medium"
+
+  # ---------------- CrowdSec ----------------
+  - key: crowdsec.ssh_bf
+    source: [crowdsec]
+    match: {any: ["ssh-bf", "ssh-bruteforce", "ssh-bf_user", "ssh-slowbf", "ssh_refused"]}
+    name: "SSH password brute force"
+    what: "CrowdSec detected repeated failed logins on sshd and banned the source."
+    why: "This is a common attack against any machine with SSH exposed."
+    false_positive: "low"
+    action: "Nothing if you are not the target; make sure the SSH password is strong and login is key-only."
+    risk: "medium"
+
+  - key: crowdsec.http_probing
+    source: [crowdsec]
+    match: {any: ["http-probing", "http-crawl", "http-bf", "http-generic-bf", "http-path-traversal", "http-vuln", "http-sqli", "http-rce", "http-xss"]}
+    name: "Web probing/attack"
+    what: "A web request matching scanning, exploitation or brute-force behavior."
+    why: "A web service on your machine received an automated attempt."
+    false_positive: "low"
+    action: "If you do not run a web service on this machine, check the port. Otherwise review the service logs."
+    risk: "high"
+
+  - key: crowdsec.linux_bf
+    source: [crowdsec]
+    match: {any: ["bf", "brute", "dictionary", "credential"]}
+    name: "Credential brute-force attack"
+    what: "Several failed attempts from a single source targeting a service."
+    why: "An automated login attempt."
+    false_positive: "low"
+    action: "Check the targeted service, and enable key authentication / a strong password."
+    risk: "medium"
+
+  - key: crowdsec.generic
+    source: [crowdsec]
+    match: {any: []}
+    name: "CrowdSec ban decision"
+    what: "CrowdSec issued a ban/challenge decision against a source address."
+    why: "Responsive protection based on local behavior + community reputation."
+    false_positive: "low"
+    action: "Review the decision: if it is a legitimate source (a lab machine) add it to the allow-list or lift the ban: cscli decisions delete --ip <ip>."
+    risk: "medium"
+    commands:
+      - {label: "Current ban decisions", cmd: "sudo cscli decisions list"}
+      - {label: "Lift the ban for the address", cmd: "sudo cscli decisions delete --ip {entity}", danger: true}
+
+  # ---------------- OpenSnitch ----------------
+  - key: opensnitch.denied
+    source: [opensnitch]
+    match: {any: ["deny"]}
+    name: "Outbound connection denied"
+    what: "OpenSnitch logged a denied outbound connection attempt."
+    why: "A program tried to leave and was not allowed; it may be stealthy behavior."
+    false_positive: "medium"
+    action: "Identify the program and destination; if you recognize it, allow it with a rule, otherwise investigate the program."
+    risk: "medium"
+
+  - key: opensnitch.new
+    source: [opensnitch]
+    match: {any: []}
+    name: "New outbound connection"
+    what: "A program opened a new outbound connection."
+    why: "OpenSnitch watches every outbound connection so you know which program talks to whom."
+    false_positive: "high"
+    action: "Learn the program and destination; if unexpected, inspect the process with ps/ss -tp."
+    risk: "info"
+
+  # ---------------- osquery / egress ----------------
+  - key: osquery.outbound_suspicious
+    source: [osquery]
+    match: {any: ["outbound_suspicious"]}
+    name: "Outbound connection from a shell / language interpreter"
+    what: "A process such as bash/python/nc opened an outbound connection — a reverse-shell pattern."
+    why: "Shells normally do not need outbound connections; this is a strong indicator of remote control."
+    false_positive: "medium"
+    action: "Inspect the pid, command line and destination immediately; if it was not your command → kill the process and start an investigation."
+    risk: "critical"
+    commands:
+      - {label: "Process details (pid and command)", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "Exact process card (user, parent, directory, command line) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "Actual executable file of the process", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "Files and sockets opened by the process", cmd: "sudo lsof -p {pid}"}
+      - {label: "Process environment (runtime variables)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "Process tree (parent and children)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "Executable memory regions / deleted files", cmd: "sudo grep -E 'rwx|memfd|deleted' /proc/{pid}/maps"}
+      - {label: "Process connections (all states)", cmd: "sudo ss -tunap | grep -w {pid}"}
+      - {label: "Full Falco log for this pid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "Falco log from the panel log file", cmd: "sudo grep -F {pid} /var/log/defense-panel/falco/falco.json | tail -n 5"}
+      - {label: "Destination", cmd: "ip route get {dst}"}
+      - {label: "Terminate the process (verify first)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: osquery.outbound_new
+    source: [osquery]
+    match: {any: ["outbound_new"]}
+    name: "New outbound connection (osquery)"
+    what: "osquery observed a new outbound connection from a process."
+    why: "Tracking outbound connections reveals stealthy activity."
+    false_positive: "high"
+    action: "If you do not recognize the program or destination, inspect the process (pid) and destination."
+    risk: "low"
+    commands:
+      - {label: "Process details", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "Exact process card (user, parent, directory, command line) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "Actual executable file of the process", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "Files and sockets opened by the process", cmd: "sudo lsof -p {pid}"}
+      - {label: "Process environment (runtime variables)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "Process tree (parent and children)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "Process connections (all states)", cmd: "sudo ss -tunap | grep -w {pid}"}
+      - {label: "Full Falco log for this pid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "Destination", cmd: "ip route get {dst}"}
+
+  - key: osquery.generic
+    source: [osquery]
+    match: {any: []}
+    name: "Event from osquery"
+    what: "osquery observed a system state event (connection, process, user)."
+    why: "osquery snapshots machine state and helps compare what is happening with what is expected."
+    false_positive: "medium"
+    action: "Review the details (pid, process, destination) and compare with your normal activity."
+    risk: "low"
+
+  # ---------------- YARA / AIDE ----------------
+  - key: yara.match
+    source: [yara]
+    match: {any: []}
+    name: "YARA rule match"
+    what: "A file matched a malware/indicator detection rule."
+    why: "YARA-X matches file characteristics, which indicates a possible infection."
+    false_positive: "medium"
+    action: "Do not run the file. Upload a copy for analysis (or delete it if from an untrusted source) and investigate how it was downloaded."
+    risk: "high"
+    commands:
+      - {label: "File hash", cmd: "sudo sha256sum {entity}"}
+      - {label: "File type", cmd: "file {entity}"}
+      - {label: "Scan it with YARA-X", cmd: "yr scan {entity}"}
+      - {label: "Isolate the file from execution", cmd: "chmod 000 {entity}", danger: true}
+
+  - key: aide.integrity
+    source: [aide]
+    match: {any: []}
+    name: "System file integrity change"
+    what: "AIDE found files added, removed or modified since the last baseline."
+    why: "Unexpected modification in /etc or /usr may be a stealth install or a compromise."
+    false_positive: "high"
+    action: "Review the changed file list in the report; if it came from a legitimate package update, rebuild the baseline: sudo aideinit."
+    risk: "medium"
+    commands:
+      - {label: "Latest AIDE report", cmd: "sudo cat /var/log/defense-panel/aide/latest.txt"}
+      - {label: "Re-run the integrity check", cmd: "sudo aide --check"}
+
+  # ---------------- Updates watch (alert only) ----------------
+  - key: updates.available
+    source: [updates]
+    match: {any: ["updates:available"]}
+    name: "Update available for a monitoring tool"
+    what: "The daily update watch (09:00) found a newer version of one of the panel's tool packages."
+    why: "Monitoring tool updates fix flaws in the engine itself; but auto-upgrading may break the panel's patching."
+    false_positive: "low"
+    action: "Upgrade one tool at a time, then re-apply the patching: sudo apt update && sudo apt install --only-upgrade <pkg>, then re-run phases 10/30/40/50/60, phase 70, phase 80 and finally 90 to verify. See the Safe updates guide."
+    risk: "low"
+    commands:
+      - {label: "What is available to upgrade", cmd: "apt list --upgradable"}
+      - {label: "Available package details", cmd: "apt-cache policy {pkg}"}
+      - {label: "Upgrade this package only (after reading the guide)", cmd: "sudo apt install --only-upgrade {pkg}", danger: true}
+      - {label: "Verify after upgrading", cmd: "sudo bash install/install.sh --phase 90", danger: true}
+
+  - key: updates.version_changed
+    source: [updates]
+    match: {any: ["updates:version_changed"]}
+    name: "Tool version changed after an update"
+    what: "The installed version of a tool changed since the last scan (manual or automatic update)."
+    why: "A version change may revert configuration patching (falco.yaml, suricata.yaml, crowdsec...) and the panel stops seeing logs."
+    false_positive: "medium"
+    action: "Re-apply the patching phases: sudo bash install/install.sh --phase 70 then --phase 80 then --phase 90, and check the service status in the Services tab and the log: journalctl -u <unit> -n 50."
+    risk: "medium"
+    commands:
+      - {label: "Installed monitoring tool versions", cmd: "dpkg -l falco osquery crowdsec suricata opensnitch aide"}
+      - {label: "Services status", cmd: "defense-panel status"}
+      - {label: "Re-apply patching (backend)", cmd: "sudo bash install/install.sh --phase 70", danger: true}
+      - {label: "Full verification", cmd: "sudo bash install/install.sh --phase 90", danger: true}
+
+  - key: updates.check_failed
+    source: [updates]
+    match: {any: ["updates:check_failed"]}
+    name: "Update check failed"
+    what: "The daily check could not refresh or read the apt indexes."
+    why: "Usually a network outage or an apt lock at scan time; if it repeats you may miss security updates."
+    false_positive: "high"
+    action: "Check the network, then run the check manually: sudo systemctl start defense-panel-updates.service and review journalctl -u defense-panel-updates.service -n 30."
+    risk: "low"
+    commands:
+      - {label: "Run the check now", cmd: "sudo systemctl start defense-panel-updates.service"}
+      - {label: "Check log", cmd: "journalctl -u defense-panel-updates.service -n 30 --no-pager"}
+      - {label: "Is the timer enabled?", cmd: "systemctl list-timers defense-panel-updates.timer"}
+
+  - key: updates.panel_available
+    source: [updates]
+    match: {any: ["updates:panel_available"]}
+    name: "Newer Defense Panel release available on GitHub"
+    what: "The daily update watch found a newer release of Defense Panel itself in the official repository."
+    why: "New releases may include detection rules or security fixes; upgrading is always manual and never automatic."
+    false_positive: "low"
+    action: "Open the releases page in the repository and read the release notes, then pull the new version and re-run phases 70, 80 and 90."
+    risk: "low"
+    commands:
+      - {label: "Current panel status", cmd: "defense-panel status"}
+      - {label: "Full verification after updating", cmd: "sudo bash install/install.sh --phase 90", danger: true}
+
+  - key: updates.generic
+    source: [updates]
+    match: {any: []}
+    name: "Update watch event"
+    what: "The daily update watch recorded an event about the panel's tool packages."
+    why: "Tracking makes upgrading a conscious decision instead of a surprise that breaks the panel."
+    false_positive: "high"
+    action: "Review the Events page and the Safe updates guide before any upgrade."
+    risk: "info"

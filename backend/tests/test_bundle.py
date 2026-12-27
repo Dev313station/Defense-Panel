@@ -54,6 +54,8 @@ def test_bundle_contains_app_and_built_ui(tmp_path):
         "backend/app/services.py",
         "backend/app/updates.py",
         "backend/guides/08-updates.md",
+        "backend/guides/en/08-updates.md",
+        "backend/insights/en.yaml",
         "backend/requirements.txt",
         "frontend/package.json",
         "frontend/dist/index.html",

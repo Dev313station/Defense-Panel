@@ -1,4 +1,4 @@
-"""Insight engine: maps raw alerts to Arabic explanations and guidance."""
+"""Insight engine: maps raw alerts to explanations and guidance (ar + en)."""
 from __future__ import annotations
 
 import re
@@ -112,20 +112,30 @@ def render_commands(commands: Any, ev: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 class InsightStore:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, en_path: Path | None = None):
         self.path = path or config.INSIGHTS_FILE
+        if en_path is not None:
+            self.en_path = en_path
+        elif path is None:
+            self.en_path = config.INSIGHTS_FILE_EN
+        else:
+            self.en_path = Path(self.path).parent / "en.yaml"
         self._entries: list[dict[str, Any]] = []
         self._by_key: dict[str, dict[str, Any]] = {}
+        self._by_key_en: dict[str, dict[str, Any]] = {}
         self.reload()
 
-    def reload(self) -> None:
-        if not self.path.exists():
-            self._entries, self._by_key = [], {}
-            return
-        data = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
-        entries = data.get("insights") or []
+    @staticmethod
+    def _parse(path: Path) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        if not path.exists():
+            return [], {}
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            return [], {}
+        entries = data.get("insights") if isinstance(data, dict) else None
         clean: list[dict[str, Any]] = []
-        for e in entries:
+        for e in entries or []:
             if not isinstance(e, dict) or not e.get("key"):
                 continue
             e.setdefault("source", "*")
@@ -143,8 +153,11 @@ class InsightStore:
             else:
                 e.pop("commands", None)
             clean.append(e)
-        self._entries = clean
-        self._by_key = {e["key"]: e for e in clean}
+        return clean, {e["key"]: e for e in clean}
+
+    def reload(self) -> None:
+        self._entries, self._by_key = self._parse(self.path)
+        _en_entries, self._by_key_en = self._parse(self.en_path)
 
     def match_key(self, source: str, rule_id: str = "", title: str = "", tags: list[str] | None = None) -> str | None:
         hay = " ".join([rule_id or "", title or "", " ".join(tags or [])]).lower()
@@ -156,46 +169,58 @@ class InsightStore:
                 return e["key"]
         return None
 
-    def get(self, key: str | None) -> dict[str, Any] | None:
+    def get(self, key: str | None, lang: str = "ar") -> dict[str, Any] | None:
         if not key:
             return None
-        e = self._by_key.get(key)
+        e = self._by_key_en.get(key) if lang == "en" else None
+        if e is None:
+            e = self._by_key.get(key)
         if not e:
             return None
         return {k: v for k, v in e.items() if k not in ("match", "key")} | {"key": key}
 
-    def enrich(self, ev: dict[str, Any]) -> dict[str, Any]:
+    def enrich(self, ev: dict[str, Any], lang: str = "ar") -> dict[str, Any]:
         key = ev.get("insight_key") or self.match_key(
             ev.get("source", ""), ev.get("rule_id", ""), ev.get("title", "")
         )
         ev["insight_key"] = key
-        ins = self.get(key)
+        ins = self.get(key, lang)
         if ins and ins.get("commands"):
             ins["commands"] = render_commands(ins["commands"], ev)
         ev["insight"] = ins
         return ev
 
-    def all(self) -> list[dict[str, Any]]:
-        return [self.get(e["key"]) for e in self._entries]
+    def all(self, lang: str = "ar") -> list[dict[str, Any]]:
+        return [self.get(e["key"], lang) for e in self._entries]
 
-    def guides(self) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
+    @staticmethod
+    def _read_guide(p: Path) -> dict[str, Any]:
+        text = p.read_text(encoding="utf-8")
+        title = p.stem
+        summary = ""
+        body_lines: list[str] = []
+        for line in text.splitlines():
+            if line.startswith("# ") and title == p.stem:
+                title = line[2:].strip()
+            elif line.startswith("> ") and not summary:
+                summary = line[2:].strip()
+            else:
+                body_lines.append(line)
+        return {"slug": p.stem, "title": title, "summary": summary, "body": "\n".join(body_lines).strip()}
+
+    def guides(self, lang: str = "ar") -> list[dict[str, Any]]:
         gdir = config.GUIDES_DIR
         if not gdir.exists():
-            return out
+            return []
+        en: dict[str, dict[str, Any]] = {}
+        if lang == "en" and config.GUIDES_EN_DIR.exists():
+            for p in sorted(config.GUIDES_EN_DIR.glob("*.md")):
+                en[p.stem] = self._read_guide(p)
+        out: list[dict[str, Any]] = []
         for p in sorted(gdir.glob("*.md")):
-            text = p.read_text(encoding="utf-8")
-            title = p.stem
-            summary = ""
-            body_lines: list[str] = []
-            for line in text.splitlines():
-                if line.startswith("# ") and title == p.stem:
-                    title = line[2:].strip()
-                elif line.startswith("> ") and not summary:
-                    summary = line[2:].strip()
-                else:
-                    body_lines.append(line)
-            out.append({"slug": p.stem, "title": title, "summary": summary, "body": "\n".join(body_lines).strip()})
+            g = en.get(p.stem) or self._read_guide(p)
+            g = dict(g, slug=p.stem)
+            out.append(g)
         return out
 
 
