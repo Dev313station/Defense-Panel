@@ -247,7 +247,7 @@ def test_panel_update_detected_and_deduped():
     run = FakeRun(panel_curl=(0, panel_json, ""))
     notes = []
     res = updates.check_updates(run=run, notify=lambda t, b: notes.append((t, b)), now=_now())
-    assert res["panel"]["current"] == "1.0.0"
+    assert res["panel"]["current"] == updates.version.VERSION
     assert res["panel"]["latest"] == "1.2.0"
     assert res["panel"]["update_available"] is True and res["panel"]["checked"] is True
     _, items = db.list_events(source="updates")
@@ -262,7 +262,8 @@ def test_panel_update_detected_and_deduped():
 
 
 def test_panel_same_version_no_update_event():
-    panel_json = json.dumps({"tag_name": "v1.0.0", "html_url": "https://github.com/Dev313station/Defense-Panel/releases/tag/v1.0.0"})
+    cur = updates.version.VERSION
+    panel_json = json.dumps({"tag_name": f"v{cur}", "html_url": f"https://github.com/Dev313station/Defense-Panel/releases/tag/v{cur}"})
     run = FakeRun(panel_curl=(0, panel_json, ""))
     res = updates.check_updates(run=run, notify=lambda t, b: None, now=_now())
     assert res["panel"]["checked"] is True and res["panel"]["update_available"] is False

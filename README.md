@@ -1,9 +1,10 @@
 # Defense Panel — لوحة الرصد والدفاع
 
 A local-first security monitoring and defense dashboard for a personal
-Parrot OS / Debian 13 machine. Arabic RTL UI, loopback-only API, no telemetry.
+Parrot OS / Debian 13 machine. Bilingual UI — Arabic (RTL, default) and
+English (LTR) — with an in-app toggle, loopback-only API, no telemetry.
 
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 - **Author:** Dev.station.313 (`Dev313station`)
 - **License:** [MIT](LICENSE)
 - **العربية:** [README.ar.md](README.ar.md)
@@ -28,9 +29,12 @@ Parrot OS / Debian 13 machine. Arabic RTL UI, loopback-only API, no telemetry.
     `127.0.0.1:8787`, protected by a token in `/etc/defense-panel/token`.
   - `GET /api/health` returns `{ok, app, version, time}`.
 - **Frontend** — React 18 + TypeScript + Vite 6 + Tailwind v4 + ECharts +
-  TanStack Query. Pages: Overview, Events (Arabic insight cards, copy-ready
-  commands with a "danger" flag, JSON/CSV export respecting filters, explicit
-  ack-all), Sources, Posture, Services (real `systemctl` state with
+  TanStack Query. Bilingual AR/EN with a language switch at the bottom of the
+  sidebar (stored in `localStorage.dp_lang`, switches `lang`/`dir` at runtime
+  and sends `Accept-Language` to the API; Arabic remains the default and the
+  fallback for untranslated content). Pages: Overview, Events (insight cards,
+  copy-ready commands with a "danger" flag, JSON/CSV export respecting filters,
+  explicit ack-all), Sources, Posture, Services (real `systemctl` state with
   start/stop/restart), Updates (tool packages + the panel's own release),
   Analyzer (paste scanner output → verdict and commands, deterministic rules
   only, no model and no network), File scan, Guide.
@@ -131,10 +135,11 @@ npm run build
 Local smoke test without sudo: `bash install/smoke_local.sh`.
 
 ```bash
-make test          # backend pytest (126 tests)
+make test          # backend pytest (141 tests)
 make lint-sh       # bash -n for every install/*.sh
+make lint-i18n     # frontend i18n dictionary + Arabic-outside-t() check
 make bundle        # dist/defense-panel-<date>-<sha>.tar.gz + .sha256 (includes frontend/dist)
-make verify        # lint-sh + test + bundle
+make verify        # lint-sh + lint-i18n + test + bundle
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
