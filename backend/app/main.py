@@ -65,24 +65,31 @@ def _read_token() -> str:
         return ""
 
 
-def require_token(authorization: str | None = Header(default=None), x_dp_token: str | None = Header(default=None)) -> None:
+def require_token(
+    authorization: str | None = Header(default=None), x_dp_token: str | None = Header(default=None),
+    lang: str = Depends(i18n.get_lang),
+) -> None:
     expected = _read_token()
     if not expected:
-        raise HTTPException(status_code=503, detail="التوكن غير مهيأ على الخادم (تحقق من /etc/defense-panel/token)")
+        raise HTTPException(
+            status_code=503,
+            detail=("Server token is not configured (check /etc/defense-panel/token)" if lang == "en"
+                    else "التوكن غير مهيأ على الخادم (تحقق من /etc/defense-panel/token)"),
+        )
     given = ""
     if authorization and authorization.lower().startswith("bearer "):
         given = authorization[7:].strip()
     elif x_dp_token:
         given = x_dp_token.strip()
     if not given or not secrets.compare_digest(given, expected):
-        raise HTTPException(status_code=401, detail="توكن غير صالح")
+        raise HTTPException(status_code=401, detail="Invalid token" if lang == "en" else "توكن غير صالح")
 
 
 def _enrich_many(items: list[dict[str, Any]], lang: str = "ar") -> list[dict[str, Any]]:
     return [insights.enrich(dict(e), lang) for e in items]
 
 
-def _security_score(posture_payload: dict[str, Any] | None) -> dict[str, Any]:
+def _security_score(posture_payload: dict[str, Any] | None, lang: str = "ar") -> dict[str, Any]:
     base = float((posture_payload or {}).get("score", 0.0))
     since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
     high_open = 0
@@ -91,16 +98,21 @@ def _security_score(posture_payload: dict[str, Any] | None) -> dict[str, Any]:
             high_open += 1
     penalty = min(40, high_open * 4)
     score = max(0.0, round(base - penalty, 1))
+    en = lang == "en"
     if score >= 85:
-        band, label = "good", "وضع جيد"
+        band, label = "good", ("Good posture" if en else "وضع جيد")
     elif score >= 60:
-        band, label = "warn", "يحتاج انتباهاً"
+        band, label = "warn", ("Needs attention" if en else "يحتاج انتباهاً")
     else:
-        band, label = "bad", "وضع خطر"
+        band, label = "bad", ("At risk" if en else "وضع خطر")
+    formula = (
+        "Posture score minus 4 for each unhandled critical/high alert in the last 24 hours (max 40)"
+        if en else "درجة التحصين (posture) ناقص 4 لكل تنبيه خطير/حرج غير مُعالج خلال 24 ساعة (بحد أقصى 40)"
+    )
     return {
         "score": score, "posture_score": base, "penalty": penalty,
         "open_high_24h": high_open, "band": band, "label": label,
-        "formula": "درجة التحصين (posture) ناقص 4 لكل تنبيه خطير/حرج غير مُعالج خلال 24 ساعة (بحد أقصى 40)",
+        "formula": formula,
     }
 
 
@@ -114,7 +126,7 @@ def overview(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     post = db.get_posture()
     return {
         "time": parsers.now_iso(),
-        "score": _security_score(post),
+        "score": _security_score(post, lang),
         "severities": db.counts_by("severity", hours=24 * 7),
         "open_severities": db.counts_by("severity", hours=24 * 7, ack=False),
         "sources": db.counts_by("source", hours=24 * 7),
@@ -147,7 +159,7 @@ def events_export(
 ) -> Any:
     fmt = (format or "json").lower()
     if fmt not in ("json", "csv"):
-        raise HTTPException(status_code=422, detail="الصيغة المدعومة: json أو csv")
+        raise HTTPException(status_code=422, detail="Supported formats: json or csv" if lang == "en" else "الصيغة المدعومة: json أو csv")
     total, items = db.list_events(
         source=source, severity=severity, q=q, ack=ack, min_severity=min_severity,
         limit=EXPORT_CAP, offset=0,
@@ -173,15 +185,15 @@ def events_export(
 def event_detail(event_id: int, lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     ev = db.get_event(event_id)
     if not ev:
-        raise HTTPException(status_code=404, detail="التنبيه غير موجود")
+        raise HTTPException(status_code=404, detail="Event not found" if lang == "en" else "التنبيه غير موجود")
     return insights.enrich(ev, lang)
 
 
 @app.post("/api/events/{event_id}/ack", dependencies=[Depends(require_token)])
-def event_ack(event_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+def event_ack(event_id: int, payload: dict[str, Any], lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     ok = db.set_ack(event_id, bool(payload.get("ack", True)))
     if not ok:
-        raise HTTPException(status_code=404, detail="التنبيه غير موجود")
+        raise HTTPException(status_code=404, detail="Event not found" if lang == "en" else "التنبيه غير موجود")
     return {"ok": True, "id": event_id, "ack": bool(payload.get("ack", True))}
 
 
@@ -196,39 +208,49 @@ def events_ack_all(payload: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 @app.get("/api/sources", dependencies=[Depends(require_token)])
-def sources() -> dict[str, Any]:
+def sources(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     statuses = {s["name"]: s for s in db.get_source_status()}
+    en = lang == "en"
     meta = [
-        ("falco", "Falco", "رصد سلوكي عبر eBPF", str(config.SOURCE_FILES["falco"])),
-        ("suricata", "Suricata", "رصد شبكي وتوقيعات", str(config.SOURCE_FILES["suricata"])),
-        ("crowdsec", "CrowdSec", "حظر المصادر الخبيثة", "cscli decisions list"),
-        ("opensnitch", "OpenSnitch", "مراقبة الاتصالات الصادرة", str(config.SOURCE_FILES["opensnitch"])),
-        ("osquery", "osquery", "جرد الاتصالات الصادرة", "osqueryi (process_open_sockets)"),
-        ("aide", "AIDE", "سلامة ملفات النظام", str(config.SOURCE_FILES["aide"])),
-        ("updates", "التحديثات", "رصد تحديثات حزم أدوات اللوحة (تنبيه فقط)", "apt list --upgradable + yr --version"),
+        ("falco", "Falco", "Behavioral monitoring via eBPF" if en else "رصد سلوكي عبر eBPF", str(config.SOURCE_FILES["falco"])),
+        ("suricata", "Suricata", "Network monitoring and signatures" if en else "رصد شبكي وتوقيعات", str(config.SOURCE_FILES["suricata"])),
+        ("crowdsec", "CrowdSec", "Blocks malicious sources" if en else "حظر المصادر الخبيثة", "cscli decisions list"),
+        ("opensnitch", "OpenSnitch", "Outbound connection monitoring" if en else "مراقبة الاتصالات الصادرة", str(config.SOURCE_FILES["opensnitch"])),
+        ("osquery", "osquery", "Outbound connection inventory" if en else "جرد الاتصالات الصادرة", "osqueryi (process_open_sockets)"),
+        ("aide", "AIDE", "System file integrity" if en else "سلامة ملفات النظام", str(config.SOURCE_FILES["aide"])),
+        ("updates", "Updates" if en else "التحديثات",
+         "Tracks panel tool package updates (alert only)" if en else "رصد تحديثات حزم أدوات اللوحة (تنبيه فقط)",
+         "apt list --upgradable + yr --version"),
     ]
     out = []
     for name, label, purpose, feed in meta:
-        st = statuses.get(name, {"state": "down", "detail": "لم يُستطلع بعد", "last_poll": None, "last_event_ts": None})
+        st = statuses.get(name, {
+            "state": "down", "detail": "Not polled yet" if en else "لم يُستطلع بعد",
+            "last_poll": None, "last_event_ts": None,
+        })
         out.append({"name": name, "label": label, "purpose": purpose, "feed": feed, **st})
     return {"sources": out}
 
 
 @app.get("/api/services", dependencies=[Depends(require_token)])
-def get_services() -> dict[str, Any]:
-    return {"services": services.list_services(), "actions": list(services.ACTIONS)}
+def get_services(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    return {"services": services.list_services(lang), "actions": list(services.ACTIONS)}
 
 
 @app.post("/api/services/{service_id}/{action}", dependencies=[Depends(require_token)])
-def service_action(service_id: str, action: str) -> dict[str, Any]:
+def service_action(service_id: str, action: str, lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    en = lang == "en"
     if service_id not in services.BY_ID:
-        raise HTTPException(status_code=404, detail="خدمة غير معروفة")
+        raise HTTPException(status_code=404, detail="Unknown service" if en else "خدمة غير معروفة")
     if action not in services.ACTIONS:
-        raise HTTPException(status_code=422, detail="إجراء غير مسموح (start/stop/restart فقط)")
-    res = services.act(service_id, action)
+        raise HTTPException(
+            status_code=422,
+            detail="Action not allowed (start/stop/restart only)" if en else "إجراء غير مسموح (start/stop/restart فقط)",
+        )
+    res = services.act(service_id, action, lang)
     log.info("service action %s %s -> ok=%s", service_id, action, bool(res.get("ok")))
     if not res.get("ok"):
-        raise HTTPException(status_code=409, detail=res.get("detail") or "فشل تنفيذ الأمر")
+        raise HTTPException(status_code=409, detail=res.get("detail") or ("Command failed" if en else "فشل تنفيذ الأمر"))
     return res
 
 
@@ -238,16 +260,21 @@ def get_updates() -> dict[str, Any]:
 
 
 @app.post("/api/analyze", dependencies=[Depends(require_token)])
-def analyze_output(payload: dict[str, Any]) -> dict[str, Any]:
+def analyze_output(payload: dict[str, Any], lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    en = lang == "en"
     raw = (payload or {}).get("text")
     if not isinstance(raw, str):
         raw = ""
     text = raw
     if not text.strip():
-        raise HTTPException(status_code=422, detail="الصق نتائج الفحص أولاً")
+        raise HTTPException(status_code=422, detail="Paste the scan output first" if en else "الصق نتائج الفحص أولاً")
     if len(text) > analyzer.MAX_TEXT:
-        raise HTTPException(status_code=422, detail=f"النص أطول من {analyzer.MAX_TEXT} حرف — اقتصر على المخرجات المهمة")
-    return analyzer.analyze(text)
+        raise HTTPException(
+            status_code=422,
+            detail=(f"Text is longer than {analyzer.MAX_TEXT} characters — keep only the relevant output" if en
+                    else f"النص أطول من {analyzer.MAX_TEXT} حرف — اقتصر على المخرجات المهمة"),
+        )
+    return analyzer.analyze(text, lang)
 
 
 @app.get("/api/posture", dependencies=[Depends(require_token)])
@@ -269,20 +296,21 @@ def guides(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
 
 
 @app.post("/api/scan", dependencies=[Depends(require_token)])
-def scan(payload: dict[str, Any]) -> dict[str, Any]:
+def scan(payload: dict[str, Any], lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    en = lang == "en"
     target = str((payload or {}).get("path", "")).strip()
     if not target:
-        raise HTTPException(status_code=422, detail="أدخل مسار ملف أو مجلد")
+        raise HTTPException(status_code=422, detail="Enter a file or folder path" if en else "أدخل مسار ملف أو مجلد")
     if target in ("/", "/*") or target.startswith(("/proc", "/sys", "/dev")):
-        raise HTTPException(status_code=422, detail="مسار غير مسموح للمسح")
+        raise HTTPException(status_code=422, detail="Path not allowed for scanning" if en else "مسار غير مسموح للمسح")
     try:
         resolved = Path(target).expanduser().resolve()
     except OSError:
         resolved = Path(target)
     # Resolve symlinks before the guard so a link to / or /proc cannot smuggle a root-level scan.
     if resolved == Path("/") or (len(resolved.parts) > 1 and resolved.parts[1] in ("proc", "sys", "dev")):
-        raise HTTPException(status_code=422, detail="مسار غير مسموح للمسح")
-    res = scanner.scan_path(str(resolved))
+        raise HTTPException(status_code=422, detail="Path not allowed for scanning" if en else "مسار غير مسموح للمسح")
+    res = scanner.scan_path(str(resolved), lang=lang)
     inserted = 0
     for h in res.get("hits", []):
         ev = parsers.normalize_yara_hit({"rule": {"identifier": h["rule"]}}, h["path"])
@@ -301,7 +329,7 @@ if (FRONTEND_DIST / "assets").exists():
 
 
 @app.get("/{full_path:path}")
-def spa(full_path: str) -> Any:
+def spa(full_path: str, lang: str = Depends(i18n.get_lang)) -> Any:
     if full_path.startswith("api/"):
         return JSONResponse({"detail": "not found"}, status_code=404)
     index = FRONTEND_DIST / "index.html"
@@ -310,4 +338,5 @@ def spa(full_path: str) -> Any:
         if full_path and candidate.is_file() and FRONTEND_DIST in candidate.resolve().parents:
             return FileResponse(candidate)
         return FileResponse(index)
-    return JSONResponse({"detail": "الواجهة غير مبنية بعد (npm run build)"}, status_code=404)
+    detail = "Frontend is not built yet (npm run build)" if lang == "en" else "الواجهة غير مبنية بعد (npm run build)"
+    return JSONResponse({"detail": detail}, status_code=404)

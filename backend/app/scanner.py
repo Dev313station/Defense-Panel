@@ -51,22 +51,30 @@ def _extract_hits(obj: Any) -> list[dict[str, str]]:
     return uniq
 
 
-def scan_path(target: str, rules_dir: str | None = None, timeout: float = 90) -> dict[str, Any]:
+def scan_path(
+    target: str, rules_dir: str | None = None, timeout: float = 90, lang: str = "ar",
+) -> dict[str, Any]:
     """Run `yr scan` and normalize hits. Returns {ok, error?, hits, scanned_rules_path}."""
+    en = lang == "en"
     binary = yr_binary()
     if not binary:
-        return {"ok": False, "error": "أداة yr غير مثبتة", "hits": []}
+        return {"ok": False, "error": "yr tool is not installed" if en else "أداة yr غير مثبتة", "hits": []}
     if not target or not os.path.exists(target):
-        return {"ok": False, "error": f"المسار غير موجود: {target}", "hits": []}
+        return {"ok": False, "error": f"Path not found: {target}" if en else f"المسار غير موجود: {target}", "hits": []}
     rdir = rules_dir or os.environ.get("DP_YARA_RULES", YRULES_DEFAULT)
     if not os.path.isdir(rdir):
-        return {"ok": False, "error": f"مجلد القواعد غير موجود: {rdir}", "hits": []}
+        return {"ok": False, "error": f"Rules directory not found: {rdir}" if en else f"مجلد القواعد غير موجود: {rdir}", "hits": []}
     # keep flags minimal: -w silences warnings
     cmd = [binary, "scan", "-w", "--output-format", "json", rdir, target]
     try:
         cp = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"انتهت المهلة ({timeout:.0f}s) — اقتصر على ملف أو مجلد أصغر", "hits": []}
+        return {
+            "ok": False,
+            "error": (f"Timed out ({timeout:.0f}s) — narrow down to a smaller file or folder" if en
+                      else f"انتهت المهلة ({timeout:.0f}s) — اقتصر على ملف أو مجلد أصغر"),
+            "hits": [],
+        }
     except OSError as exc:
         return {"ok": False, "error": str(exc)[:200], "hits": []}
 

@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS events (
     rule_id TEXT NOT NULL,
     title TEXT NOT NULL,
     summary TEXT NOT NULL,
+    title_en TEXT,
+    summary_en TEXT,
     entity TEXT,
     insight_key TEXT,
     raw TEXT NOT NULL,
@@ -65,11 +67,26 @@ def connect() -> sqlite3.Connection:
     return con
 
 
+# Columns added after v1.0.0; older databases get them via ALTER TABLE in init_db.
+_EVENT_MIGRATIONS = (
+    ("title_en", "ALTER TABLE events ADD COLUMN title_en TEXT"),
+    ("summary_en", "ALTER TABLE events ADD COLUMN summary_en TEXT"),
+)
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(events)").fetchall()}
+    for name, ddl in _EVENT_MIGRATIONS:
+        if name not in cols:
+            con.execute(ddl)
+
+
 def init_db() -> None:
     with _lock:
         con = connect()
         try:
             con.executescript(SCHEMA)
+            _migrate(con)
             con.commit()
         finally:
             con.close()
@@ -82,11 +99,13 @@ def insert_event(ev: dict[str, Any]) -> bool:
         try:
             cur = con.execute(
                 """INSERT OR IGNORE INTO events
-                   (fp, ts, ingested_at, source, severity, rule_id, title, summary, entity, insight_key, raw)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   (fp, ts, ingested_at, source, severity, rule_id, title, summary,
+                    title_en, summary_en, entity, insight_key, raw)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     ev["fp"], ev["ts"], _now(), ev["source"], ev["severity"], ev["rule_id"],
-                    ev["title"], ev["summary"], ev.get("entity"), ev.get("insight_key"),
+                    ev["title"], ev["summary"], ev.get("title_en"), ev.get("summary_en"),
+                    ev.get("entity"), ev.get("insight_key"),
                     ev["raw"] if isinstance(ev["raw"], str) else json.dumps(ev["raw"], ensure_ascii=False),
                 ),
             )
@@ -129,8 +148,11 @@ def _where(
         where.append("ack = ?")
         args.append(int(ack))
     if q:
-        where.append("(title LIKE ? OR summary LIKE ? OR entity LIKE ? OR rule_id LIKE ? OR raw LIKE ?)")
-        args.extend([f"%{q}%"] * 5)
+        where.append(
+            "(title LIKE ? OR summary LIKE ? OR title_en LIKE ? OR summary_en LIKE ?"
+            " OR entity LIKE ? OR rule_id LIKE ? OR raw LIKE ?)"
+        )
+        args.extend([f"%{q}%"] * 7)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     return clause, args
 

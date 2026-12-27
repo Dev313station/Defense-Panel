@@ -1,8 +1,8 @@
 """Deterministic analyzer for pasted scan/tool output.
 
 Rules only: no model, no network, no subprocess. It explains what it sees in
-Arabic and suggests inspection/containment commands that the user copies and
-runs manually (dangerous ones are flagged, never executed by the panel).
+Arabic (default) or English and suggests inspection/containment commands that
+the user copies and runs manually (dangerous ones are flagged, never executed).
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import json
 import re
 from typing import Any
 
+from . import analyzer_en
 from .insights import command_is_dangerous
 
 MAX_TEXT = 20000
@@ -271,6 +272,35 @@ _VERDICT = {
 }
 
 
+# Findings that are not pattern rules in RULES (derived from facts/ESTAB lines).
+_EXTRA_AR: dict[str, dict[str, str]] = {
+    "external_conn": {
+        "title": "اتصال قائم (ESTAB) بعنوان خارجي",
+        "why": "اتصال مفتوح إلى عنوان عام؛ قد يكون متصفحك أو أداة معتادة، أو اتصال C2 خفي.",
+        "action": "طابق العنوان والمنفذ مع العملية المالكة (ss -tnp) وتأكد أنه اتصال تتوقعه.",
+    },
+    "osquery_process": {
+        "title": "بطاقة عملية من osquery (وقائع مستخرجة)",
+        "why": "هذه الحقول (المستخدم، الوالد، المجلد، سطر الأمر) قُرئت من JSON الخاص بـosquery وتُقيَّم بها القواعد بدل التخمين من النص الحر.",
+        "action": "قارن سطر الأمر والوالد والمجلد بما تعرفه؛ أي عنصر لا تعرفه يستوجب فحصاً أعمق بالأوامر أدناه.",
+    },
+}
+
+
+def _rule_text(rule_id: str, lang: str, rule: dict[str, Any] | None = None) -> dict[str, str]:
+    """Localized {title, why, action} for a rule; English falls back to Arabic."""
+    if lang == "en":
+        en = analyzer_en.RULES.get(rule_id)
+        if en:
+            return {"title": en["title"], "why": en["why"], "action": en["action"]}
+    if rule is not None:
+        return {"title": rule["title"], "why": rule["why"], "action": rule["action"]}
+    if rule_id in _EXTRA_AR:
+        return dict(_EXTRA_AR[rule_id])
+    rule = next(r for r in RULES if r["id"] == rule_id)
+    return {"title": rule["title"], "why": rule["why"], "action": rule["action"]}
+
+
 def _evidence(lines: list[str], patterns: list[re.Pattern[str]]) -> list[str]:
     out: list[str] = []
     for raw in lines:
@@ -374,10 +404,15 @@ def _process_facts(text: str) -> list[dict[str, Any]]:
     return out[:5]
 
 
-def _commands(findings: list[dict[str, Any]], text: str, facts: list[dict[str, Any]] | None = None) -> list[dict[str, str | bool]]:
+def _commands(
+    findings: list[dict[str, Any]], text: str, facts: list[dict[str, Any]] | None = None, lang: str = "ar",
+) -> list[dict[str, str | bool]]:
     ids = {f["id"] for f in findings}
     real = [f for f in findings if f["severity"] != "info"]
     cmds: list[dict[str, Any]] = []
+
+    def L(ar: str, en: str) -> str:
+        return en if lang == "en" else ar
 
     def add(label: str, cmd: str, danger: bool = False) -> None:
         if any(c["cmd"] == cmd for c in cmds):
@@ -392,41 +427,41 @@ def _commands(findings: list[dict[str, Any]], text: str, facts: list[dict[str, A
         if f["pid"] not in pids:
             pids.append(f["pid"])
     for pid in pids[:3]:
-        add(f"تفاصيل العملية {pid}", f"ps -o pid,ppid,user,etime,cmd -p {pid}")
-        add(f"اتصالات العملية {pid}", f"sudo ss -tunap | grep -w {pid}")
+        add(L(f"تفاصيل العملية {pid}", f"Process details {pid}"), f"ps -o pid,ppid,user,etime,cmd -p {pid}")
+        add(L(f"اتصالات العملية {pid}", f"Process connections {pid}"), f"sudo ss -tunap | grep -w {pid}")
         if real:
-            add(f"إنهاء العملية {pid} (تحقّق أولاً)", f"kill -9 {pid}", danger=True)
+            add(L(f"إنهاء العملية {pid} (تحقّق أولاً)", f"Kill process {pid} (verify first)"), f"kill -9 {pid}", danger=True)
 
     if ids & {"reverse_shell", "obfuscated_exec", "download_exec", "decode_exec"}:
-        add("كل الاتصالات القائمة", "sudo ss -tunp | grep -E 'ESTAB|LISTEN'")
-        add("آخر أحداث Falco", "sudo journalctl -u falco-modern-bpf -n 40 --no-pager")
+        add(L("كل الاتصالات القائمة", "All current connections"), "sudo ss -tunp | grep -E 'ESTAB|LISTEN'")
+        add(L("آخر أحداث Falco", "Latest Falco events"), "sudo journalctl -u falco-modern-bpf -n 40 --no-pager")
     if "persistence" in ids:
-        add("مهام cron للمستخدم", "crontab -l")
-        add("مهام cron للنظام", "sudo cat /etc/crontab")
-        add("مؤقّتات systemd", "systemctl list-timers --all")
-        add("مفاتيح SSH المصرّح بها", "cat ~/.ssh/authorized_keys")
+        add(L("مهام cron للمستخدم", "User cron jobs"), "crontab -l")
+        add(L("مهام cron للنظام", "System cron jobs"), "sudo cat /etc/crontab")
+        add(L("مؤقّتات systemd", "systemd timers"), "systemctl list-timers --all")
+        add(L("مفاتيح SSH المصرّح بها", "Authorized SSH keys"), "cat ~/.ssh/authorized_keys")
     if "user_change" in ids:
-        add("آخر حسابات النظام", "getent passwd | tail -n 10")
-        add("قواعد sudo", "sudo cat /etc/sudoers")
+        add(L("آخر حسابات النظام", "Latest system accounts"), "getent passwd | tail -n 10")
+        add(L("قواعد sudo", "sudo rules"), "sudo cat /etc/sudoers")
     if "firewall_defense_disable" in ids:
-        add("قواعد الجدار الحالية", "sudo nft list ruleset")
-        add("حالة خدمات الرصد", "defense-panel status")
+        add(L("قواعد الجدار الحالية", "Current firewall rules"), "sudo nft list ruleset")
+        add(L("حالة خدمات الرصد", "Monitoring services status"), "defense-panel status")
     if "temp_exec" in ids or "chmod_temp_exec" in ids:
-        add("قائمة الملفات المؤقتة", "ls -la /tmp /dev/shm")
+        add(L("قائمة الملفات المؤقتة", "Temp files listing"), "ls -la /tmp /dev/shm")
     if "listen_public" in ids:
-        add("المنافذ المستمعة وعملياتها", "sudo ss -tulpn")
+        add(L("المنافذ المستمعة وعملياتها", "Listening ports and their processes"), "sudo ss -tulpn")
     if "suid" in ids:
-        add("ملفات SUID في المسارات المؤقتة", "sudo find /tmp /dev/shm -perm -4000 -type f")
+        add(L("ملفات SUID في المسارات المؤقتة", "SUID files in temp paths"), "sudo find /tmp /dev/shm -perm -4000 -type f")
     if "memfd_exec" in ids or "kernel_module" in ids:
-        add("الوحدات المحمّلة", "lsmod")
+        add(L("الوحدات المحمّلة", "Loaded modules"), "lsmod")
     if "external_conn" in ids:
-        add("الاتصالات القائمة مع العملية المالكة", "sudo ss -tnp state established")
+        add(L("الاتصالات القائمة مع العملية المالكة", "Established connections with owning process"), "sudo ss -tnp state established")
     if "aide_diff" in ids:
-        add("أحدث تقرير AIDE", "sudo cat /var/log/defense-panel/aide/latest.txt")
-        add("إعادة فحص سلامة الملفات", "sudo aide --check")
+        add(L("أحدث تقرير AIDE", "Latest AIDE report"), "sudo cat /var/log/defense-panel/aide/latest.txt")
+        add(L("إعادة فحص سلامة الملفات", "Re-scan file integrity"), "sudo aide --check")
 
     for ip in _external_targets(text):
-        add(f"مسار الحزم إلى {ip}", f"ip route get {ip}")
+        add(L(f"مسار الحزم إلى {ip}", f"Route to {ip}"), f"ip route get {ip}")
     return cmds
 
 
@@ -442,22 +477,37 @@ def _verdict(findings: list[dict[str, Any]]) -> tuple[str, str]:
     return "review", risk
 
 
-def _summary(verdict: str, findings: list[dict[str, Any]], text: str, facts: list[dict[str, Any]]) -> str:
+def _summary(
+    verdict: str, findings: list[dict[str, Any]], text: str, facts: list[dict[str, Any]], lang: str = "ar",
+) -> str:
+    en = lang == "en"
     if verdict == "clean":
         if facts:
+            if en:
+                names = ", ".join(f"{f['name'] or 'process'} ({f['pid']})" for f in facts[:3])
+                return (
+                    f"The analyzer read an osquery process card: {names} — and none of its fields matched a known rule indicator. "
+                    "This does not mean the machine is clean — check context and timing."
+                )
             names = "، ".join(f"{f['name'] or 'عملية'} ({f['pid']})" for f in facts[:3])
             return (
                 f"قرأ المحلّل بطاقة عملية من osquery: {names} — ولم تطابق حقولها أي مؤشر معروف في القواعد. "
                 "هذا لا يعني السلامة الكاملة — راجع السياق والوقت."
             )
+        if en:
+            return "The output did not match any known indicator in the analyzer rules. This does not mean the machine is clean — check context and timing."
         return "لم تُطابق المخرجات أي مؤشر معروف في قواعد المحلّل. هذا لا يعني السلامة الكاملة — راجع السياق والوقت."
     real = [f for f in findings if f["severity"] != "info"]
-    titles = "، ".join(f["title"] for f in real[:4])
+    titles = (", " if en else "، ").join(f["title"] for f in real[:4])
     n_lines = len([ln for ln in text.splitlines() if ln.strip()])
+    if en:
+        return f"Detected {len(real)} indicators across {n_lines} lines: {titles}."
     return f"رُصدت {len(real)} مؤشرات في {n_lines} سطراً: {titles}."
 
 
-def _next_steps(verdict: str) -> list[str]:
+def _next_steps(verdict: str, lang: str = "ar") -> list[str]:
+    if lang == "en":
+        return list(analyzer_en.NEXT_STEPS.get(verdict) or analyzer_en.NEXT_STEPS["clean"])
     if verdict == "malicious":
         return [
             "نفّذ أوامر الفحص أعلاه ثم أنهِ العملية المشبوهة — لا تشارك الأسطر التي تحتوي بيانات حسّاسة.",
@@ -481,7 +531,7 @@ def _next_steps(verdict: str) -> list[str]:
     ]
 
 
-def analyze(text: str) -> dict[str, Any]:
+def analyze(text: str, lang: str = "ar") -> dict[str, Any]:
     body = text[:MAX_TEXT]
     lines = body.splitlines()
     findings: list[dict[str, Any]] = []
@@ -489,9 +539,10 @@ def analyze(text: str) -> dict[str, Any]:
         compiled = [re.compile(p, re.I | re.M) for p in rule["patterns"]]
         ev = _evidence(lines, compiled)
         if ev:
+            txt = _rule_text(rule["id"], lang, rule)
             findings.append({
-                "id": rule["id"], "title": rule["title"], "severity": rule["severity"],
-                "evidence": ev, "why": rule["why"], "action": rule["action"],
+                "id": rule["id"], "title": txt["title"], "severity": rule["severity"],
+                "evidence": ev, "why": txt["why"], "action": txt["action"],
             })
     ext_lines = [
         ln.strip()[: _SNIPPET] for ln in lines
@@ -500,13 +551,14 @@ def analyze(text: str) -> dict[str, Any]:
         )
     ]
     if ext_lines:
+        txt = _rule_text("external_conn", lang)
         findings.append({
             "id": "external_conn",
-            "title": "اتصال قائم (ESTAB) بعنوان خارجي",
+            "title": txt["title"],
             "severity": "low",
             "evidence": list(dict.fromkeys(ext_lines))[: _MAX_EVIDENCE],
-            "why": "اتصال مفتوح إلى عنوان عام؛ قد يكون متصفحك أو أداة معتادة، أو اتصال C2 خفي.",
-            "action": "طابق العنوان والمنفذ مع العملية المالكة (ss -tnp) وتأكد أنه اتصال تتوقعه.",
+            "why": txt["why"],
+            "action": txt["action"],
         })
     facts = _process_facts(body)
     if facts:
@@ -514,10 +566,11 @@ def analyze(text: str) -> dict[str, Any]:
             for f in facts:
                 if any(_TEMP_PATH.search(v) for v in (f["path"], f["cwd"], f["cmdline"]) if v):
                     rule = next(r for r in RULES if r["id"] == "temp_exec")
+                    txt = _rule_text("temp_exec", lang, rule)
                     findings.append({
-                        "id": "temp_exec", "title": rule["title"], "severity": rule["severity"],
+                        "id": "temp_exec", "title": txt["title"], "severity": rule["severity"],
                         "evidence": [f"pid {f['pid']} · {f['name']} · {f['path'] or f['cwd'] or f['cmdline']}"[:_SNIPPET]],
-                        "why": rule["why"], "action": rule["action"],
+                        "why": txt["why"], "action": txt["action"],
                     })
                     break
         if not any(f["id"] == "memfd_exec" for f in findings):
@@ -525,10 +578,11 @@ def analyze(text: str) -> dict[str, Any]:
                 joined = " ".join(v for v in (f["path"], f["cmdline"]) if v)
                 if "memfd:" in joined or "(deleted)" in joined:
                     rule = next(r for r in RULES if r["id"] == "memfd_exec")
+                    txt = _rule_text("memfd_exec", lang, rule)
                     findings.append({
-                        "id": "memfd_exec", "title": rule["title"], "severity": rule["severity"],
+                        "id": "memfd_exec", "title": txt["title"], "severity": rule["severity"],
                         "evidence": [f"pid {f['pid']} · {f['name']} · {joined}"[:_SNIPPET]],
-                        "why": rule["why"], "action": rule["action"],
+                        "why": txt["why"], "action": txt["action"],
                     })
                     break
         root_f = next((x for x in findings if x["id"] == "root_context"), None)
@@ -540,29 +594,32 @@ def analyze(text: str) -> dict[str, Any]:
             if root_lines:
                 root_f["evidence"] = root_lines[:_MAX_EVIDENCE]
         fact_lines: list[str] = []
+        unknown_user = "unknown user" if lang == "en" else "مستخدم غير معروف"
         for f in facts[:3]:
-            who = f"{f['user']} (uid {f['uid']})" if (f["user"] or f["uid"]) else "مستخدم غير معروف"
+            who = f"{f['user']} (uid {f['uid']})" if (f["user"] or f["uid"]) else unknown_user
             fact_lines.append(f"pid {f['pid']} · {f['name'] or '?'} · {who} · parent {f['parent'] or '?'} · cwd {f['cwd'] or '-'}")
             if f["cmdline"]:
                 fact_lines.append(f"cmdline: {f['cmdline'][:_SNIPPET]}")
+        txt = _rule_text("osquery_process", lang)
         findings.append({
             "id": "osquery_process",
-            "title": "بطاقة عملية من osquery (وقائع مستخرجة)",
+            "title": txt["title"],
             "severity": "info",
             "evidence": fact_lines[: _MAX_EVIDENCE + 2],
-            "why": "هذه الحقول (المستخدم، الوالد، المجلد، سطر الأمر) قُرئت من JSON الخاص بـosquery وتُقيَّم بها القواعد بدل التخمين من النص الحر.",
-            "action": "قارن سطر الأمر والوالد والمجلد بما تعرفه؛ أي عنصر لا تعرفه يستوجب فحصاً أعمق بالأوامر أدناه.",
+            "why": txt["why"],
+            "action": txt["action"],
         })
     findings.sort(key=lambda f: -_SEVERITY_RANK.get(f["severity"], 0))
     verdict, risk = _verdict(findings)
+    verdict_label = analyzer_en.VERDICT[verdict] if lang == "en" else _VERDICT[verdict]
     return {
         "verdict": verdict,
-        "verdict_label": _VERDICT[verdict],
+        "verdict_label": verdict_label,
         "risk": risk,
-        "summary": _summary(verdict, findings, body, facts),
+        "summary": _summary(verdict, findings, body, facts, lang),
         "findings": findings,
         "process_facts": facts,
-        "commands": _commands(findings, body, facts),
-        "next_steps": _next_steps(verdict),
+        "commands": _commands(findings, body, facts, lang),
+        "next_steps": _next_steps(verdict, lang),
         "chars": len(text),
     }

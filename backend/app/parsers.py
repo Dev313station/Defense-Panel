@@ -161,6 +161,7 @@ def normalize_opensnitch(line: Any) -> dict[str, Any] | None:
             "ts": ts, "source": "opensnitch",
             "severity": "high" if action.lower() != "allow" else "info",
             "rule_id": "opensnitch:connection", "title": f"اتصال صادر جديد ({proc or '?'})",
+            "title_en": f"New outbound connection ({proc or '?'})",
             "summary": f"action={action} process={proc or '?'} dst={dst or '?'}:{port}",
             "entity": f"{proc or '?'} -> {dst or '?'}:{port}"[:300], "raw": json.dumps(obj, ensure_ascii=False),
         }
@@ -186,6 +187,7 @@ def normalize_opensnitch(line: Any) -> dict[str, Any] | None:
         "ts": ts, "source": "opensnitch",
         "severity": "high" if action != "allow" else "info",
         "rule_id": "opensnitch:connection", "title": f"اتصال صادر ({proc})",
+        "title_en": f"Outbound connection ({proc})",
         "summary": f"action={action} process={proc} dst={dst}",
         "entity": f"{proc} -> {dst}"[:300], "raw": json.dumps({"line": s}, ensure_ascii=False),
     }
@@ -205,6 +207,7 @@ def normalize_crowdsec_decision(d: Any) -> dict[str, Any] | None:
         "ts": ts, "source": "crowdsec", "severity": "high",
         "rule_id": f"crowdsec:{scenario}",
         "title": f"CrowdSec {'محاكاة ' if d.get('simulated') else ''}{typ}: {value}",
+        "title_en": f"CrowdSec {'simulated ' if d.get('simulated') else ''}{typ}: {value}",
         "summary": f"scenario={scenario} origin={d.get('origin', '?')} duration={d.get('duration', '?')} until={until}",
         "entity": value, "raw": json.dumps(d, ensure_ascii=False),
     }
@@ -226,6 +229,8 @@ def normalize_osquery_outbound(row: Any, *, suspicious: bool) -> dict[str, Any] 
         "rule_id": "osquery:outbound_suspicious" if suspicious else "osquery:outbound_new",
         "title": ("اتصال صادر من عملية مفسّرة (مؤشر اختراق عكسي محتمل)" if suspicious
                   else f"اتصال صادر جديد من {proc}"),
+        "title_en": ("Outbound connection from an interpreter process (possible reverse-shell indicator)" if suspicious
+                     else f"New outbound connection from {proc}"),
         "summary": f"process={proc} pid={pid} remote={remote} cmd={row.get('cmdline', '')}",
         "entity": f"{proc}({pid}) -> {remote}"[:300],
         "raw": json.dumps(row, ensure_ascii=False),
@@ -247,7 +252,7 @@ def normalize_yara_hit(hit: Any, path: str) -> dict[str, Any] | None:
     ts = now_iso()
     ev = {
         "ts": ts, "source": "yara", "severity": "high",
-        "rule_id": f"yara:{rule}", "title": f"تطابق YARA: {rule}",
+        "rule_id": f"yara:{rule}", "title": f"تطابق YARA: {rule}", "title_en": f"YARA match: {rule}",
         "summary": f"file={path} rule={rule}", "entity": path[:300],
         "raw": json.dumps({"file": path, "hit": hit}, ensure_ascii=False),
     }
@@ -294,6 +299,7 @@ def normalize_aide_report(path: str, diff_summary: str) -> dict[str, Any] | None
     ev = {
         "ts": ts, "source": "aide", "severity": "medium",
         "rule_id": "aide:integrity_change", "title": "أداة AIDE: تغيّر في سلامة الملفات",
+        "title_en": "AIDE: file integrity change",
         "summary": body, "entity": path[:300],
         "raw": json.dumps({"report": path, "diff": body}, ensure_ascii=False),
     }
@@ -315,6 +321,7 @@ def normalize_update_available(u: dict[str, Any]) -> dict[str, Any] | None:
         "ts": ts, "source": "updates", "severity": "medium" if sec else "low",
         "rule_id": "updates:available",
         "title": f"تحديث متاح: {label} {inst} ← {cand}" + (" (أمني)" if sec else ""),
+        "title_en": f"Update available: {label} {inst} ← {cand}" + (" (security)" if sec else ""),
         "summary": f"package={pkg} installed={inst} candidate={cand} security={'yes' if sec else 'no'}",
         "entity": pkg[:300], "raw": json.dumps(u, ensure_ascii=False),
     }
@@ -334,7 +341,9 @@ def normalize_update_version_change(c: dict[str, Any]) -> dict[str, Any] | None:
         "ts": ts, "source": "updates", "severity": "medium",
         "rule_id": "updates:version_changed",
         "title": f"تغيّر إصدار أداة بعد تحديث: {label} {old} ← {new}",
+        "title_en": f"Tool version changed after update: {label} {old} ← {new}",
         "summary": f"package={pkg} from={old} to={new} — أعد تطبيق ترقيع اللوحة ثم تحقّق (phase 90)",
+        "summary_en": f"package={pkg} from={old} to={new} — re-apply panel patching then verify (phase 90)",
         "entity": pkg[:300], "raw": json.dumps(c, ensure_ascii=False),
     }
     ev["fp"] = fingerprint("updates", "changed", pkg, old, new)
@@ -353,8 +362,12 @@ def normalize_panel_update(p: dict[str, Any]) -> dict[str, Any] | None:
         "ts": ts, "source": "updates", "severity": "low",
         "rule_id": "updates:panel_available",
         "title": f"إصدار أحدث من لوحة الرصد والدفاع متاح: v{latest}",
+        "title_en": f"Newer Defense Panel release available: v{latest}",
         "summary": (
             f"panel={cur} latest={latest} — راجع صفحة الإصدارات ثم حدّث وأعد المراحل 70 و80 و90. {url}"
+        ).strip(),
+        "summary_en": (
+            f"panel={cur} latest={latest} — check the releases page, update, and re-run phases 70, 80 and 90. {url}"
         ).strip(),
         "entity": f"defense-panel v{latest}"[:300],
         "raw": json.dumps(p, ensure_ascii=False),
@@ -367,11 +380,14 @@ def normalize_update_check_failed(detail: str, day: str) -> dict[str, Any] | Non
     """Update watch could not refresh apt metadata; one event per day."""
     ts = now_iso()
     msg = (detail or "فشل غير معروف")[:300]
+    msg_en = (detail or "unknown failure")[:300]
     ev = {
         "ts": ts, "source": "updates", "severity": "low",
         "rule_id": "updates:check_failed",
         "title": "فشل فحص التحديثات",
+        "title_en": "Update check failed",
         "summary": msg,
+        "summary_en": msg_en,
         "entity": "updates", "raw": json.dumps({"detail": msg}, ensure_ascii=False),
     }
     ev["fp"] = fingerprint("updates", "failed", day, msg[:80])

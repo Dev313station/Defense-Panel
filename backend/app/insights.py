@@ -188,6 +188,12 @@ class InsightStore:
         if ins and ins.get("commands"):
             ins["commands"] = render_commands(ins["commands"], ev)
         ev["insight"] = ins
+        if lang == "en":
+            # Rows stored before i18n have no English columns: keep the Arabic text as fallback.
+            if ev.get("title_en"):
+                ev["title"] = ev["title_en"]
+            if ev.get("summary_en"):
+                ev["summary"] = ev["summary_en"]
         return ev
 
     def all(self, lang: str = "ar") -> list[dict[str, Any]]:

@@ -12,21 +12,29 @@ from typing import Any
 
 SERVICES: list[dict[str, str]] = [
     {"id": "defense-panel-collector", "unit": "defense-panel-collector.service",
-     "label": "مجمّع الأحداث (اللوحة)", "purpose": "يقرأ سجلات الأدوات ويفحص التحصين كل 60 ثانية"},
+     "label": "مجمّع الأحداث (اللوحة)", "purpose": "يقرأ سجلات الأدوات ويفحص التحصين كل 60 ثانية",
+     "label_en": "Event collector (panel)", "purpose_en": "Reads tool logs and checks posture every 60 seconds"},
     {"id": "defense-panel-api", "unit": "defense-panel-api.service",
-     "label": "واجهة اللوحة (API)", "purpose": "يخدم هذه الصفحة على 127.0.0.1:8787"},
+     "label": "واجهة اللوحة (API)", "purpose": "يخدم هذه الصفحة على 127.0.0.1:8787",
+     "label_en": "Panel API", "purpose_en": "Serves this page on 127.0.0.1:8787"},
     {"id": "falco", "unit": "falco-modern-bpf.service",
-     "label": "Falco", "purpose": "رصد سلوكي للعمليات والملفات عبر eBPF"},
+     "label": "Falco", "purpose": "رصد سلوكي للعمليات والملفات عبر eBPF",
+     "label_en": "Falco", "purpose_en": "Behavioral monitoring of processes and files via eBPF"},
     {"id": "osquery", "unit": "osqueryd.service",
-     "label": "osquery", "purpose": "جرد الاتصالات الصادرة"},
+     "label": "osquery", "purpose": "جرد الاتصالات الصادرة",
+     "label_en": "osquery", "purpose_en": "Outbound connection inventory"},
     {"id": "crowdsec", "unit": "crowdsec.service",
-     "label": "CrowdSec", "purpose": "محرك الحماية التفاعلي وقرارات الحظر"},
+     "label": "CrowdSec", "purpose": "محرك الحماية التفاعلي وقرارات الحظر",
+     "label_en": "CrowdSec", "purpose_en": "Responsive protection engine and ban decisions"},
     {"id": "crowdsec-bouncer", "unit": "crowdsec-firewall-bouncer.service",
-     "label": "CrowdSec bouncer", "purpose": "يطبّق قرارات الحظر عبر nftables"},
+     "label": "CrowdSec bouncer", "purpose": "يطبّق قرارات الحظر عبر nftables",
+     "label_en": "CrowdSec bouncer", "purpose_en": "Enforces ban decisions via nftables"},
     {"id": "suricata", "unit": "suricata.service",
-     "label": "Suricata", "purpose": "رصد الشبكة بالتوقيعات (IDS سلبي لا يحجب)"},
+     "label": "Suricata", "purpose": "رصد الشبكة بالتوقيعات (IDS سلبي لا يحجب)",
+     "label_en": "Suricata", "purpose_en": "Signature-based network monitoring (passive IDS, no blocking)"},
     {"id": "opensnitch", "unit": "opensnitch.service",
-     "label": "OpenSnitch", "purpose": "مراقبة الاتصالات الصادرة"},
+     "label": "OpenSnitch", "purpose": "مراقبة الاتصالات الصادرة",
+     "label_en": "OpenSnitch", "purpose_en": "Outbound connection monitoring"},
 ]
 
 BY_ID: dict[str, dict[str, str]] = {s["id"]: s for s in SERVICES}
@@ -70,8 +78,13 @@ def _opt_int(value: str | None) -> int | None:
     return n if n > 0 else None
 
 
-def describe(spec: dict[str, str]) -> dict[str, Any]:
+def describe(spec: dict[str, str], lang: str = "ar") -> dict[str, Any]:
     unit = spec["unit"]
+    if lang == "en":
+        label = spec.get("label_en") or spec["label"]
+        purpose = spec.get("purpose_en") or spec["purpose"]
+    else:
+        label, purpose = spec["label"], spec["purpose"]
     rc, out, err = _systemctl("show", *[f"--property={p}" for p in _PROPERTIES], unit)
     props = _parse_props(out)
     load_state = props.get("LoadState", "")
@@ -98,7 +111,7 @@ def describe(spec: dict[str, str]) -> dict[str, Any]:
             uptime = delta if delta >= 0 else None
 
     return {
-        "id": spec["id"], "unit": unit, "label": spec["label"], "purpose": spec["purpose"],
+        "id": spec["id"], "unit": unit, "label": label, "purpose": purpose,
         "state": state, "active": active or ("unknown" if rc != 0 else "inactive"),
         "sub_state": sub_state, "load_state": load_state,
         "enabled": unit_file_state == "enabled", "unit_file_state": unit_file_state,
@@ -109,14 +122,14 @@ def describe(spec: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def list_services() -> list[dict[str, Any]]:
-    return [describe(spec) for spec in SERVICES]
+def list_services(lang: str = "ar") -> list[dict[str, Any]]:
+    return [describe(spec, lang) for spec in SERVICES]
 
 
-def act(service_id: str, action: str) -> dict[str, Any]:
+def act(service_id: str, action: str, lang: str = "ar") -> dict[str, Any]:
     spec = BY_ID[service_id]
     if not _UNIT_RE.match(spec["unit"]):
         raise ValueError(f"bad unit: {spec['unit']}")
     rc, out, err = _systemctl(action, spec["unit"], timeout=30)
     detail = (err or out or "").strip()[:300]
-    return {"ok": rc == 0, "action": action, "detail": detail, "service": describe(spec)}
+    return {"ok": rc == 0, "action": action, "detail": detail, "service": describe(spec, lang)}
