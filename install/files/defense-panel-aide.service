@@ -1,0 +1,11 @@
+[Unit]
+Description=Defense Panel AIDE integrity check
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/aide --config /etc/defense-panel/aide.conf
+# AIDE 0.19 exits with a bitmask (1 added, 2 removed, 4 changed): differences are not a service failure
+SuccessExitStatus=1 2 3 4 5 6 7
+Nice=19
+IOSchedulingClass=idle

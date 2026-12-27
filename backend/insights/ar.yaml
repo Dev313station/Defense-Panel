@@ -1,0 +1,442 @@
+# قاعدة الشرح والتلميحات: تُطابق أولاً بأول (الخاص قبل العام).
+# الحقول: key, source, match.any (نصوص تُطابق rule_id/title), name, what, why,
+# false_positive (low|medium|high), action, risk (critical|high|medium|low|info)
+guides_note: "الترتيب مهم: أول تطابق يفوز. أضف القواعد العامة في النهاية."
+
+insights:
+  # ---------------- Falco ----------------
+  - key: falco.selftest
+    source: [falco]
+    match: {any: ["defense panel selftest"]}
+    name: "اختبار ذاتي للوحة"
+    what: "تُقرأ قاعدة الاختبار الذاتي لأن أحدهم (أنت) لمس الملف /tmp/.defense-panel-selftest."
+    why: "هذا ليس هجوماً؛ إنه يتأكد أن سلسلة Falco ← السجل ← اللوحة تعمل من الطرف إلى الطرف."
+    false_positive: "low"
+    action: "لا شيء. إن ظهر تلقائياً دون أن تلمس الملف فافحص من لمسه."
+    risk: "info"
+
+  - key: falco.shell_spawned
+    source: [falco]
+    match: {any: ["shell spawned", "terminal shell", "spawned process", "untrusted shell"]}
+    name: "تشغيل صدفة (shell) داخل سياق غير معتاد"
+    what: "عملية ولدت صدفة /bin/sh أو bash. هذا ما يفعله المهاجم عادة عند تنفيذ أوامر بعيدة."
+    why: "إن لم تكن أنت أو أداة طرفية معروفة، فقد يكون برنامج خبيث ينفّذ أوامر ويعطيك تحكماً عكسياً."
+    false_positive: "medium"
+    action: "افتح التفاصيل واقرأ proc.pname و proc.cmdline: من الأب؟ إن كان متصفحاً/مكتب بريد/سكربت غريباً → أوقف العملية وافحصها."
+    risk: "high"
+    commands:
+      - {label: "تفاصيل العملية", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "بطاقة العملية الدقيقة (المستخدم والأب والمجلد وسطر الأمر) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "ملف التنفيذ الفعلي للعملية", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "الملفات والمقابس المفتوحة للعملية", cmd: "sudo lsof -p {pid}"}
+      - {label: "بيئة العملية (متغيّرات التشغيل)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "شجرة العملية (الأب والأبناء)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "الأب والاتصالات (كل الحالات)", cmd: "sudo ss -tunap | grep -w {pid}"}
+      - {label: "سجل Falco الكامل لهذا الـpid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "إنهاء العملية (تحقّق أولاً)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.read_sensitive
+    source: [falco]
+    match: {any: ["read sensitive file", "sensitive file"]}
+    name: "قراءة ملف حسّاس (مثل /etc/shadow)"
+    what: "عملية غير مصرّح لها حاولت فتح ملف يحتوي بيانات اعتماد."
+    why: "سرقة كلمات المرور أو رفع الصلاحيات تبدأ غالباً بقراءة /etc/shadow أو مفاتيح SSH."
+    false_positive: "medium"
+    action: "تحقق من العملية والأب: أدوات مثل passwd/sudo مسموحة؛ أي شيء آخر → افحصه واقتل العملية."
+    risk: "high"
+    commands:
+      - {label: "من فتح الملف (العملية)", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "بطاقة العملية الدقيقة (المستخدم والأب والمجلد وسطر الأمر) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "الملف المعني", cmd: "ls -l {path}"}
+      - {label: "بصمة الملف الحسّاس", cmd: "sudo sha256sum {entity}"}
+      - {label: "ملف التنفيذ الفعلي للعملية", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "مناطق الذاكرة القابلة للتنفيذ/الملفات المحذوفة", cmd: "sudo grep -E 'rwx|memfd|deleted' /proc/{pid}/maps"}
+      - {label: "سجل Falco الكامل لهذا الـpid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "إنهاء العملية (تحقّق أولاً)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.write_below
+    source: [falco]
+    match: {any: ["write below", "file integrity", "modify binary", "write to /etc", "file created"]}
+    name: "كتابة في مسار نظام حسّاس"
+    what: "عملية كتبت/عدّلت ملفاً في مسارات النظام (/etc، /bin، /usr)."
+    why: "التثبيت الخفي أو تغيير ملفات التشغيل (persistence) يحدث هنا."
+    false_positive: "medium"
+    action: "إن لم تكن تنصّب حزمة أو تعدّل إعداداً بنفسك، تتبّع العملية عبر ps وافحص الملف بـ yr scan."
+    risk: "high"
+    commands:
+      - {label: "تفاصيل العملية", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "بطاقة العملية الدقيقة (المستخدم والأب والمجلد وسطر الأمر) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "الملف المعدّل", cmd: "stat {entity}"}
+      - {label: "بصمة الملف المعدّل", cmd: "sudo sha256sum {entity}"}
+      - {label: "فحص الملف بـ YARA-X", cmd: "yr scan {entity}"}
+      - {label: "مؤقّتات systemd (استمرارية شائعة)", cmd: "systemctl list-timers --all"}
+      - {label: "مجلد مفاتيح SSH ووحدات النظام", cmd: "ls -la ~/.ssh /etc/systemd/system"}
+      - {label: "مكتبات محمّلة مسبقاً (LD_PRELOAD)", cmd: "sudo cat /etc/ld.so.preload"}
+      - {label: "سجل Falco الكامل لهذا الـpid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "إنهاء العملية (تحقّق أولاً)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.outbound
+    source: [falco]
+    match: {any: ["outbound connection", "unexpected outbound", "network connection"]}
+    name: "اتصال شبكي خارجي من عملية"
+    what: "عملية فتحت اتصالاً خارجياً غير متوقع."
+    why: "قد يكون اتصال C2 (اتصال تحكّم عكسي) أو تسريب بيانات."
+    false_positive: "medium"
+    action: "اعرف العملية والوجهة. إن كانت صدفة/مفسّر لغات → عالي الخطورة. تحقق بالوجهة في dns وسجلات Suricata."
+    risk: "high"
+
+  - key: falco.container
+    source: [falco]
+    match: {any: ["container", "k8s", "kube"]}
+    name: "سلوك حاوية"
+    what: "نشاط داخل/خارج حاوية (تشغيل، صلاحيات، تفاعل)."
+    why: "الحاويات المخترقة قد تحاول الهروب إلى المضيف."
+    false_positive: "medium"
+    action: "تحقق من الحاوية (podman/docker ps) وما إذا كانت متوقعة. إن كنت لا تشغّل حاويات → افحص."
+    risk: "medium"
+
+  - key: falco.privilege
+    source: [falco]
+    match: {any: ["privilege", "sudo", "setuid", "cap_", "elevat"]}
+    name: "رفع/استخدام صلاحيات"
+    what: "عملية رفعت أو استخدمت صلاحيات مرتفعة."
+    why: "أي رفع صلاحيات غير متوقع بعد الاختراق يُعدّ تصعيداً."
+    false_positive: "medium"
+    action: "قارنها بأوامرك (sudo). إن كانت مفاجئة، راجع sudoers وسجلات journald."
+    risk: "high"
+
+  - key: falco.package_mgmt
+    source: [falco]
+    match: {any: ["package", "apt", "dpkg", "install"]}
+    name: "أداة إدارة حزم تعمل"
+    what: "تنفيذ أداة تثبيت/تحديث حزم (apt، dpkg)."
+    why: "قد يستخدمه المهاجم لتثبيت أدوات أو خلفيات."
+    false_positive: "medium"
+    action: "إن لم تكن تنصّب حزمة الآن → افحص الأمر واقتله واحذف ما ثبّته."
+    risk: "medium"
+
+  - key: falco.netcat
+    source: [falco]
+    match: {any: ["netcat", "ncat", "socat", "reverse shell", "backdoor"]}
+    name: "أداة اتصال عكسي/صدفة"
+    what: "تشغيل netcat/ncat/socat أو ما يشبه صدفة عكسية."
+    why: "دليل كلاسيكي على تحكّم بعيد في الجهاز."
+    false_positive: "low"
+    action: "اقتل العملية فوراً، اعزل الشبكة إن لزم، وافحص من فتحها ومع من اتصلت."
+    risk: "critical"
+    commands:
+      - {label: "كل الاتصالات القائمة", cmd: "sudo ss -tunp | grep -E 'ESTAB|LISTEN'"}
+      - {label: "تفاصيل العملية", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "بطاقة العملية الدقيقة (المستخدم والأب والمجلد وسطر الأمر) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "ملف التنفيذ الفعلي للعملية", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "الملفات والمقابس المفتوحة للعملية", cmd: "sudo lsof -p {pid}"}
+      - {label: "بيئة العملية (متغيّرات التشغيل)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "شجرة العملية (الأب والأبناء)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "مناطق الذاكرة القابلة للتنفيذ/الملفات المحذوفة", cmd: "sudo grep -E 'rwx|memfd|deleted' /proc/{pid}/maps"}
+      - {label: "سجل Falco الكامل لهذا الـpid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "إنهاء العملية (تحقّق أولاً)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: falco.dump_memory
+    source: [falco]
+    match: {any: ["memfd", "memfd_create", "dump", "ptrace", "process_vm_readv"]}
+    name: "سلوك حذف/قراءة ذاكرة عمليات أخرى"
+    what: "عملية تقرأ ذاكرة عملية أخرى أو تنشئ ملف تنفيذي في الذاكرة."
+    why: "تقنية شائعة لتشغيل برمجيات خفية بلا ملفات على القرص."
+    false_positive: "low"
+    action: "افحص العملية فوراً (ps -ef --forest) واعزل الجهاز إن كانت غير معروفة."
+    risk: "critical"
+
+  - key: falco.generic
+    source: [falco]
+    match: {any: []}
+    name: "حدث سلوكي من Falco"
+    what: "قاعدة Falco أطلقها حدث نظامي غير مصنّف في خريطة الشرح بعد."
+    why: "Falco يراقب نداءات النظام ويقارنها بقواعد سلوكية."
+    false_positive: "medium"
+    action: "اقرأ output وoutput_fields في التفاصيل ثم قرّر: اعرف العملية والأب والملف المعني."
+    risk: "medium"
+
+  # ---------------- Suricata ----------------
+  - key: suricata.scan
+    source: [suricata]
+    match: {any: ["scan", "nmap", "portscan", "recon"]}
+    name: "مسح منافذ/استكشاف"
+    what: "حزم تشبه مسح المنافذ أو الاستكشاف من عنوان محدد."
+    why: "المسح خطوة استطلاع قبل هجوم؛ وضعه في الشبكة المحلية يعني طرفاً يفحصك."
+    false_positive: "medium"
+    action: "اعرف العنوان المصدر: جهاز في شبكتك؟ أداة فحص شرعية أنت شغّلتها؟ إن كان غريباً → احجبه عبر CrowdSec."
+    risk: "medium"
+    commands:
+      - {label: "عنوان المصدر", cmd: "ip route get {src}"}
+      - {label: "المنافذ المستمعة", cmd: "sudo ss -tulpn"}
+      - {label: "حظر المصدر 24 ساعة", cmd: "sudo cscli decisions add --ip {src} --duration 24h", danger: true}
+
+  - key: suricata.exploit
+    source: [suricata]
+    match: {any: ["exploit", "overflow", "injection", "rce", "cve", "shellcode"]}
+    name: "محاولة استغلال"
+    what: "حركة تطابق توقيع استغلال معروف."
+    why: "يعني أن أحداً يحاول اختراق خدمة على جهازك."
+    false_positive: "low"
+    action: "تأكد أن الخدمة المستهدفة لا تزال مسموحة ومحدّثة؛ افحص السجل الكامل وأوقف الخدمة مؤقتاً إن لم تكن تحتاجها."
+    risk: "critical"
+    commands:
+      - {label: "الخدمات المستمعة", cmd: "sudo ss -tulpn"}
+      - {label: "آخر تنبيهات Suricata", cmd: "sudo tail -n 30 /var/log/defense-panel/suricata/eve.json"}
+      - {label: "هل العنوان مستخدم؟", cmd: "ip route get {src}"}
+
+  - key: suricata.c2
+    source: [suricata]
+    match: {any: ["trojan", "c2", "malware", "command and control", "backdoor", "bot"]}
+    name: "اتصال ببنية تحكم/برمجية خبيثة"
+    what: "حركة تشبه اتصال C2 أو توقيع برمجية خبيثة معروفة."
+    why: "قد يعني أن جهازك مصاب أو أن أحداً يتحدث مع محطة تحكم."
+    false_positive: "low"
+    action: "اعزل الشبكة مؤقتاً، افحص العملية المتصلة (osquery/OpenSnitch)، وافحص الملفات بـ YARA-X."
+    risk: "critical"
+    commands:
+      - {label: "الاتصالات القائمة", cmd: "sudo ss -tnp state established"}
+      - {label: "هل العنوان مستخدم؟", cmd: "ip route get {dst}"}
+      - {label: "آخر أحداث Falco", cmd: "sudo journalctl -u falco-modern-bpf -n 40 --no-pager"}
+
+  - key: suricata.policy
+    source: [suricata]
+    match: {any: ["policy", "user-agent", "dns", "suspicious", "obfuscated"]}
+    name: "سياسة/سلوك شبكي مريب"
+    what: "حركة لا تعني استغلالاً بحد ذاتها لكنها تخالف نمطاً عادياً (دخان قبل الحريق)."
+    why: "إنذارات السياسة قد تكشف أدوات أو أنشطة غير متوقعة."
+    false_positive: "high"
+    action: "تحقق من التوقيت والسياق: هل أنت من أطلق الحركة؟ إن تكرّر دون تفسير فافحصه."
+    risk: "low"
+
+  - key: suricata.generic
+    source: [suricata]
+    match: {any: []}
+    name: "تنبيه شبكي (Suricata)"
+    what: "حركة طابقت قاعدة توقيع في Suricata."
+    why: "Suricata يطابق الحزم على الشبكة مع قواعد ET Open."
+    false_positive: "medium"
+    action: "افتح التفاصيل: المصدر، الوجهة، البروتوكول والتوقيع. قدّم تقييمك حسب هل تتوقع الحركة."
+    risk: "medium"
+
+  # ---------------- CrowdSec ----------------
+  - key: crowdsec.ssh_bf
+    source: [crowdsec]
+    match: {any: ["ssh-bf", "ssh-bruteforce", "ssh-bf_user", "ssh-slowbf", "ssh_refused"]}
+    name: "تخمين كلمات مرور SSH"
+    what: "CrowdSec رصد محاولات دخول فاشلة متكررة على sshd وحظر المصدر."
+    why: "هذا هجوم شائع على أي جهاز بـ SSH مفتوح."
+    false_positive: "low"
+    action: "لا شيء إن كنت لا تتعرض لهوية معروفة؛ تأكد أن كلمة مرور SSH قوية وأن الدخول بمفتاح فقط."
+    risk: "medium"
+
+  - key: crowdsec.http_probing
+    source: [crowdsec]
+    match: {any: ["http-probing", "http-crawl", "http-bf", "http-generic-bf", "http-path-traversal", "http-vuln", "http-sqli", "http-rce", "http-xss"]}
+    name: "استكشاف/هجوم ويب"
+    what: "طلب ويب يطابق سلوك فحص أو استغلالاً أو تخميناً."
+    why: "خدمة ويب على جهازك تعرّضت لمحاولة آلية."
+    false_positive: "low"
+    action: "إن لم تكن تشغّل خدمة ويب على هذا الجهاز، افحص المنفذ. وإلا راجع سجلات الخدمة."
+    risk: "high"
+
+  - key: crowdsec.linux_bf
+    source: [crowdsec]
+    match: {any: ["bf", "brute", "dictionary", "credential"]}
+    name: "هجوم تخمين بيانات اعتماد"
+    what: "عدة محاولات فاشلة من مصدر واحد استهدفت خدمة."
+    why: "محاولة دخول آلي."
+    false_positive: "low"
+    action: "تحقق من الخدمة المستهدفة، وفعّل المصادقة بمفتاح/كلمة مرور قوية."
+    risk: "medium"
+
+  - key: crowdsec.generic
+    source: [crowdsec]
+    match: {any: []}
+    name: "قرار حظر من CrowdSec"
+    what: "CrowdSec اتخذ قرار حظر/تحدي تجاه عنوان مصدر."
+    why: "حماية تفاعلية مبنية على سلوك محلي + سمعة جماعية."
+    false_positive: "low"
+    action: "راجع القرار: إن كان مصدراً شرعياً (جهاز في مخبرك) أضفه لقائمة السماح أو ارفع الحظر: cscli decisions delete --ip <ip>."
+    risk: "medium"
+    commands:
+      - {label: "قرارات الحظر الحالية", cmd: "sudo cscli decisions list"}
+      - {label: "رفع الحظر عن العنوان", cmd: "sudo cscli decisions delete --ip {entity}", danger: true}
+
+  # ---------------- OpenSnitch ----------------
+  - key: opensnitch.denied
+    source: [opensnitch]
+    match: {any: ["deny"]}
+    name: "اتصال صادر مرفوض"
+    what: "OpenSnitch سجّل محاولة اتصال صادر رُفضت."
+    why: "برنامج حاول الخروج ولم يسمح له؛ قد يكون سلوكاً خفياً."
+    false_positive: "medium"
+    action: "اعرف البرنامج والوجهة؛ إن كان معروفاً لك اسمح له بقاعدة وإلا فحقّق في البرنامج."
+    risk: "medium"
+
+  - key: opensnitch.new
+    source: [opensnitch]
+    match: {any: []}
+    name: "اتصال صادر جديد"
+    what: "برنامج فتح اتصالاً خارجياً جديداً."
+    why: "OpenSnitch يراقب كل اتصال صادر حتى تعرف أي برنامج يتصل بمن."
+    false_positive: "high"
+    action: "تعرّف على البرنامج والوجهة؛ إن كان غير متوقّع فافحص العملية بـ ps/ss -tp."
+    risk: "info"
+
+  # ---------------- osquery / egress ----------------
+  - key: osquery.outbound_suspicious
+    source: [osquery]
+    match: {any: ["outbound_suspicious"]}
+    name: "اتصال صادر من صدفة/مفسّر لغات"
+    what: "عملية مثل bash/python/nc فتحت اتصالاً خارجياً — نمط صدفة عكسية."
+    why: "الصدفة لا تحتاج اتصالاً خارجياً عادة؛ هذا مؤشر قوي على تحكّم بعيد."
+    false_positive: "medium"
+    action: "افحص pid والأمر (cmdline) والوجهة فوراً؛ إن لم يكن أمرك → اقتل العملية وافتح تحقيقاً."
+    risk: "critical"
+    commands:
+      - {label: "تفاصيل العملية (pid والأمر)", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "بطاقة العملية الدقيقة (المستخدم والأب والمجلد وسطر الأمر) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "ملف التنفيذ الفعلي للعملية", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "الملفات والمقابس المفتوحة للعملية", cmd: "sudo lsof -p {pid}"}
+      - {label: "بيئة العملية (متغيّرات التشغيل)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "شجرة العملية (الأب والأبناء)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "مناطق الذاكرة القابلة للتنفيذ/الملفات المحذوفة", cmd: "sudo grep -E 'rwx|memfd|deleted' /proc/{pid}/maps"}
+      - {label: "اتصالات العملية (كل الحالات)", cmd: "sudo ss -tunap | grep -w {pid}"}
+      - {label: "سجل Falco الكامل لهذا الـpid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "سجل Falco من ملف اللوحة", cmd: "sudo grep -F {pid} /var/log/defense-panel/falco/falco.json | tail -n 5"}
+      - {label: "الوجهة", cmd: "ip route get {dst}"}
+      - {label: "إنهاء العملية (تحقّق أولاً)", cmd: "kill -9 {pid}", danger: true}
+
+  - key: osquery.outbound_new
+    source: [osquery]
+    match: {any: ["outbound_new"]}
+    name: "اتصال صادر جديد (osquery)"
+    what: "osquery رصد اتصالاً صادراً جديداً من عملية."
+    why: "متابعة الاتصالات الصادرة تكشف الأنشطة الخفية."
+    false_positive: "high"
+    action: "إن لم تعرف البرنامج أو الوجهة، افحص العملية (pid) والوجهة."
+    risk: "low"
+    commands:
+      - {label: "تفاصيل العملية", cmd: "ps -o pid,ppid,user,etime,cmd -p {pid}"}
+      - label: "بطاقة العملية الدقيقة (المستخدم والأب والمجلد وسطر الأمر) — osquery"
+        cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
+      - {label: "ملف التنفيذ الفعلي للعملية", cmd: "ls -la /proc/{pid}/exe"}
+      - {label: "الملفات والمقابس المفتوحة للعملية", cmd: "sudo lsof -p {pid}"}
+      - {label: "بيئة العملية (متغيّرات التشغيل)", cmd: "sudo cat /proc/{pid}/environ | tr '\\0' '\\n'"}
+      - {label: "شجرة العملية (الأب والأبناء)", cmd: "sudo pstree -aps {pid}"}
+      - {label: "اتصالات العملية (كل الحالات)", cmd: "sudo ss -tunap | grep -w {pid}"}
+      - {label: "سجل Falco الكامل لهذا الـpid (journalctl)", cmd: "sudo journalctl -u falco-modern-bpf -n 200 --no-pager | grep -F {pid}"}
+      - {label: "الوجهة", cmd: "ip route get {dst}"}
+
+  - key: osquery.generic
+    source: [osquery]
+    match: {any: []}
+    name: "حدث من osquery"
+    what: "osquery رصد حدثاً في حالة النظام (اتصال، عملية، مستخدم)."
+    why: "osquery يجمع لقطة عن حالة الجهاز ويساعد على مقارنة ما يجري بما هو متوقع."
+    false_positive: "medium"
+    action: "راجع التفاصيل (pid، العملية، الوجهة) وقارنها بنشاطك المعتاد."
+    risk: "low"
+
+  # ---------------- YARA / AIDE ----------------
+  - key: yara.match
+    source: [yara]
+    match: {any: []}
+    name: "تطابق قاعدة YARA"
+    what: "ملف يطابق قاعدة كشف برمجيات خبيثة/مؤشرات."
+    why: "YARA-X يطابق خصائص الملف، وهذا يعني مؤشر إصابة محتملة."
+    false_positive: "medium"
+    action: "لا تشغّل الملف. ارفع نسخة للتحليل (أو احذفه إن كان من مصدر غير موثوق) وافحص أصل تحميله."
+    risk: "high"
+    commands:
+      - {label: "بصمة الملف", cmd: "sudo sha256sum {entity}"}
+      - {label: "نوع الملف", cmd: "file {entity}"}
+      - {label: "فحصه بـ YARA-X", cmd: "yr scan {entity}"}
+      - {label: "عزل الملف عن التنفيذ", cmd: "chmod 000 {entity}", danger: true}
+
+  - key: aide.integrity
+    source: [aide]
+    match: {any: []}
+    name: "تغيّر في سلامة ملفات النظام"
+    what: "AIDE وجدت ملفات أُضيفت أو حُذفت أو عُدّلت منذ آخر قاعدة مرجعية."
+    why: "التعديل غير المتوقع في /etc أو /usr قد يكون تثبيتاً خفياً أو اختراقاً."
+    false_positive: "high"
+    action: "راجع قائمة الملفات المتغيرة في التقرير؛ إن كانت من تحديث حزم شرعي فأعد بناء القاعدة: sudo aideinit."
+    risk: "medium"
+    commands:
+      - {label: "أحدث تقرير AIDE", cmd: "sudo cat /var/log/defense-panel/aide/latest.txt"}
+      - {label: "إعادة فحص سلامة الملفات", cmd: "sudo aide --check"}
+
+  # ---------------- Updates watch (alert only) ----------------
+  - key: updates.available
+    source: [updates]
+    match: {any: ["updates:available"]}
+    name: "تحديث متاح لأداة رصد"
+    what: "فحص التحديث اليومي (09:00) وجد إصداراً أحدث لحزمة إحدى أدوات اللوحة."
+    why: "تحديثات أدوات الرصد تسدّ ثغرات في المحرّك نفسه؛ لكن الترقية التلقائية قد تكسر ترقيع اللوحة."
+    false_positive: "low"
+    action: "حدّث أداة واحدة في كل مرة ثم أعد تطبيق الترقيع: sudo apt update && sudo apt install --only-upgrade <pkg> ثم أعد المراحل 10/30/40/50/60 والمرحلة 70 والمرحلة 80 وأخيراً 90 للتحقق. راجع دليل «التحديثات الآمنة»."
+    risk: "low"
+    commands:
+      - {label: "ما هو المتاح للترقية", cmd: "apt list --upgradable"}
+      - {label: "تفاصيل الحزمة المتاحة", cmd: "apt-cache policy {pkg}"}
+      - {label: "ترقية هذه الحزمة فقط (بعد قراءة الدليل)", cmd: "sudo apt install --only-upgrade {pkg}", danger: true}
+      - {label: "التحقق بعد الترقية", cmd: "sudo bash install/install.sh --phase 90", danger: true}
+
+  - key: updates.version_changed
+    source: [updates]
+    match: {any: ["updates:version_changed"]}
+    name: "تغيّر إصدار أداة بعد تحديث"
+    what: "إصدار أداة مثبّتة تغيّر منذ آخر فحص (تحديث يدوي أو تلقائي)."
+    why: "تغيير الإصدار قد يلغي ترقيع ملفات التهيئة (falco.yaml, suricata.yaml, crowdsec...) وتصبح اللوحة لا ترى السجلات."
+    false_positive: "medium"
+    action: "أعد تطبيق مراحل الترقيع: sudo bash install/install.sh --phase 70 ثم --phase 80 ثم --phase 90، وافحص حالة الخدمة في تبويب الخدمات والسجل: journalctl -u <unit> -n 50."
+    risk: "medium"
+    commands:
+      - {label: "إصدارات أدوات الرصد المثبّتة", cmd: "dpkg -l falco osquery crowdsec suricata opensnitch aide"}
+      - {label: "حالة الخدمات", cmd: "defense-panel status"}
+      - {label: "إعادة تطبيق الترقيع (backend)", cmd: "sudo bash install/install.sh --phase 70", danger: true}
+      - {label: "التحقق الشامل", cmd: "sudo bash install/install.sh --phase 90", danger: true}
+
+  - key: updates.check_failed
+    source: [updates]
+    match: {any: ["updates:check_failed"]}
+    name: "فشل فحص التحديثات"
+    what: "الفحص اليومي لم يستطع تحديث فهارس apt أو قراءتها."
+    why: "عادة سببها انقطاع الشبكة أو قفل apt لحظة الفحص؛ إن تكرر فقد تفوتك تحديثات أمنية."
+    false_positive: "high"
+    action: "افحص الشبكة ثم نفّذ الفحص يدوياً: sudo systemctl start defense-panel-updates.service ثم راجع journalctl -u defense-panel-updates.service -n 30."
+    risk: "low"
+    commands:
+      - {label: "تشغيل الفحص الآن", cmd: "sudo systemctl start defense-panel-updates.service"}
+      - {label: "سجل الفحص", cmd: "journalctl -u defense-panel-updates.service -n 30 --no-pager"}
+      - {label: "هل المؤقّت مفعّل؟", cmd: "systemctl list-timers defense-panel-updates.timer"}
+
+  - key: updates.panel_available
+    source: [updates]
+    match: {any: ["updates:panel_available"]}
+    name: "إصدار أحدث من اللوحة متاح على GitHub"
+    what: "فحص التحديث اليومي وجد إصداراً أحدث من لوحة الرصد والدفاع نفسها في المستودع الرسمي."
+    why: "الإصدارات الجديدة قد تحمل قواعد كشف أو إصلاحات أمنية؛ التحديث يدوي دائماً ولا يحدث تلقائياً."
+    false_positive: "low"
+    action: "افتح صفحة الإصدارات في المستودع واقرأ ملاحظات الإصدار، ثم اسحب النسخة الجديدة وأعد المراحل 70 و80 و90."
+    risk: "low"
+    commands:
+      - {label: "حالة اللوحة الحالية", cmd: "defense-panel status"}
+      - {label: "التحقق الشامل بعد التحديث", cmd: "sudo bash install/install.sh --phase 90", danger: true}
+
+  - key: updates.generic
+    source: [updates]
+    match: {any: []}
+    name: "حدث في مراقبة التحديثات"
+    what: "مراقب التحديثات اليومي سجّل حدثاً عن حزم أدوات اللوحة."
+    why: "المتابعة تجعل الترقية قراراً واعياً لا مفاجأة تكسر اللوحة."
+    false_positive: "high"
+    action: "راجع صفحة التنبيهات ثم دليل «التحديثات الآمنة» قبل أي ترقية."
+    risk: "info"

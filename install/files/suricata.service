@@ -1,0 +1,15 @@
+[Unit]
+Description=Suricata IDS (defense-panel, iface ${IFACE})
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/suricata/suricata.yaml
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/defense-panel/suricata.env
+ExecStart=/usr/bin/suricata -c /etc/suricata/suricata.yaml --af-packet=${IFACE}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

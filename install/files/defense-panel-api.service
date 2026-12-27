@@ -1,0 +1,24 @@
+[Unit]
+Description=Defense Panel API + web UI (127.0.0.1:8787)
+After=network-online.target defense-panel-collector.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=seclog
+WorkingDirectory=/opt/defense-panel/backend
+Environment=PYTHONUNBUFFERED=1
+Environment=DP_HOST=127.0.0.1
+Environment=DP_PORT=8787
+ExecStart=/opt/defense-panel/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8787
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/defense-panel
+
+[Install]
+WantedBy=multi-user.target

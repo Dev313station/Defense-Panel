@@ -1,0 +1,24 @@
+[Unit]
+Description=Defense Panel collector (tails, CrowdSec, osquery, posture)
+After=network-online.target falco-modern-bpf.service suricata.service crowdsec.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/defense-panel/backend
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/defense-panel/venv/bin/python -m app.collectors
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/defense-panel
+
+[Install]
+WantedBy=multi-user.target

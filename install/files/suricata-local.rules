@@ -1,0 +1,3 @@
+# defense-panel: selftest rule used by 90-verify.sh.
+# Scoped to the selftest QNAME (dp-selftest.invalid) so normal DNS traffic is never flagged.
+alert udp any any -> any 53 (msg:"DP_SELFTEST DNS query"; content:"|0b|dp-selftest|07|invalid"; nocase; sid:9000001; rev:2; classtype:misc-activity;)

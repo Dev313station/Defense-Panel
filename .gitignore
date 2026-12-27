@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+install/backup/
+install/manifests/
+install/preflight.log
+install/diag.log
+install/last-run.txt
+*.dp-orig
+*.dp-tmp
+.pytest_cache/
+dist/

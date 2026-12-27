@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# defense-panel: open and control the local Defense Panel (127.0.0.1:8787)
+#   defense-panel open          # open the dashboard in the browser
+#   defense-panel status        # panel units + API health + monitored tools
+#   defense-panel start|stop|restart   # panel units only (needs sudo)
+#   defense-panel logs          # recent journal of the panel units
+#   defense-panel update-check  # run the update watch now (needs sudo)
+set -uo pipefail
+
+URL="http://127.0.0.1:8787"
+UNITS="defense-panel-collector defense-panel-api"
+TOOLS="falco-modern-bpf osqueryd crowdsec crowdsec-firewall-bouncer suricata opensnitch"
+
+usage() {
+  cat <<'EOF'
+defense-panel — لوحة الرصد والدفاع
+
+  defense-panel open            فتح اللوحة في المتصفح
+  defense-panel status          حالة وحدات اللوحة + API + أدوات الرصد
+  defense-panel start           تشغيل وحدتي اللوحة (sudo)
+  defense-panel stop            إيقاف وحدتي اللوحة (sudo)
+  defense-panel restart         إعادة تشغيل وحدتي اللوحة (sudo)
+  defense-panel logs            آخر سجلات وحدتي اللوحة
+  defense-panel update-check    تشغيل فحص التحديثات الآن (sudo)
+EOF
+}
+
+cmd="${1:-open}"
+case "$cmd" in
+  -h|--help|help) usage ;;
+  open)
+    if command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "$URL" >/dev/null 2>&1 &
+      echo "opening $URL"
+    else
+      echo "$URL"
+    fi
+    ;;
+  status)
+    if curl -fsS -m 3 "$URL/api/health" >/dev/null 2>&1; then
+      echo "API   : up ($URL)"
+    else
+      echo "API   : down ($URL)"
+    fi
+    for u in $UNITS $TOOLS; do
+      state="$(systemctl is-active "$u" 2>/dev/null || true)"
+      printf '%-32s %s\n' "$u" "${state:-unknown}"
+    done
+    if [ -f /var/lib/defense-panel/updates.json ]; then
+      echo "--- updates.json"
+      head -c 400 /var/lib/defense-panel/updates.json; echo
+    fi
+    ;;
+  start|stop|restart)
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "needs root: sudo defense-panel $cmd" >&2
+      exit 1
+    fi
+    rc=0
+    for u in $UNITS; do
+      systemctl "$cmd" "$u" || rc=1
+    done
+    for u in $UNITS; do
+      systemctl is-active --quiet "$u" || rc=1
+    done
+    exit "$rc"
+    ;;
+  logs)
+    journalctl -u defense-panel-collector -u defense-panel-api -n 60 --no-pager
+    ;;
+  update-check)
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "needs root: sudo defense-panel update-check" >&2
+      exit 1
+    fi
+    systemctl start defense-panel-updates.service
+    journalctl -u defense-panel-updates.service -n 20 --no-pager
+    ;;
+  *)
+    echo "unknown command: $cmd" >&2
+    usage
+    exit 2
+    ;;
+esac

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Defense Panel
+Name[ar]=لوحة الرصد والدفاع
+Comment=Local security monitoring and defense dashboard (127.0.0.1:8787)
+Comment[ar]=لوحة محلية لرصد الأحداث والتحصين الأمني
+Exec=/usr/local/bin/defense-panel open
+Icon=security-high
+Terminal=false
+Categories=System;Security;
+Keywords=security;monitoring;falco;suricata;crowdsec;

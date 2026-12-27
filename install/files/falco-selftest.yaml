@@ -1,0 +1,7 @@
+# defense-panel: harmless selftest rule used by 90-verify.sh
+- rule: Defense Panel Selftest
+  desc: Fires when a process opens the selftest marker file (verifies Falco -> panel pipeline)
+  condition: evt.type in (open, openat, openat2) and fd.name=/tmp/.defense-panel-selftest
+  output: "defense-panel selftest (file=%fd.name user=%user.name cmd=%proc.cmdline)"
+  priority: INFORMATIONAL
+  tags: [defense-panel, selftest]

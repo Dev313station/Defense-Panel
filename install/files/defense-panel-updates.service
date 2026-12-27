@@ -1,0 +1,16 @@
+[Unit]
+Description=Defense Panel update watch (alert only, never upgrades)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/defense-panel/backend
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/defense-panel/venv/bin/python -m app.updates
+TimeoutStartSec=300
+Nice=10
+PrivateTmp=yes
+ProtectHome=read-only
+ReadWritePaths=/var/lib/defense-panel /var/log/defense-panel
