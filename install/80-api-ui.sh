@@ -6,9 +6,19 @@ need_root "$@"
 
 ensure_dirs
 
-if [ ! -f "$REPO_DIR/frontend/dist/index.html" ]; then
-  fail "frontend not built: run (cd $REPO_DIR/frontend && npm install && npm run build) first"
+FE_DIR="$REPO_DIR/frontend"
+if [ ! -f "$FE_DIR/dist/index.html" ]; then
+  have node && have npm || fail "frontend not built and node/npm are missing: sudo apt-get install -y nodejs npm, then re-run this phase"
+  log "frontend/dist missing: building it now (npm ci + npm run build)"
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && id "$SUDO_USER" >/dev/null 2>&1; then
+    runuser -u "$SUDO_USER" -- bash -lc "cd '$FE_DIR' && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npm run build" \
+      || fail "frontend build failed (see npm output above)"
+  else
+    ( cd "$FE_DIR" && { npm ci --no-audit --no-fund || npm install --no-audit --no-fund; } && npm run build ) \
+      || fail "frontend build failed (see npm output above)"
+  fi
 fi
+[ -f "$FE_DIR/dist/index.html" ] || fail "frontend build did not produce $FE_DIR/dist/index.html"
 mkdir -p "$OPT_DIR/frontend"
 rm -rf "$OPT_DIR/frontend/dist"
 cp -a "$REPO_DIR/frontend/dist" "$OPT_DIR/frontend/dist"
