@@ -6,7 +6,7 @@
 - القواعد في `/opt/defense-panel/yara-rules`.
 - امسح أي ملف مشبوه من صفحة «الفحص» في اللوحة: اكتب المسار → «ابدأ الفحص».
 - عند التطابق يُسجَّل تنبيه **عالي** باسم القاعدة والملف، ولا يُشغَّل الملف ولا يُحذف تلقائياً — القرار لك.
-- لفحص سريع من الطرفية: `yr scan /opt/defense-panel/yara-rules /path/to/file`
+- لفحص سريع من الطرفية: `yr scan -w --ignore-invalid-rules /opt/defense-panel/yara-rules /path/to/file`
 
 ## AIDE
 - يأخذ بصمة (hashes) لملفات النظام المهمة، ثم يقارنها كل يوم 03:15.

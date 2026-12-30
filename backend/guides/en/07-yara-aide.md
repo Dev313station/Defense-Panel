@@ -6,7 +6,7 @@
 - Rules live in `/opt/defense-panel/yara-rules`.
 - Scan any suspicious file from the "Scan" page in the panel: type the path → "Start scan".
 - On a match a **high** alert is recorded with the rule name and file, and the file is neither run nor deleted automatically — the decision is yours.
-- For a quick terminal scan: `yr scan /opt/defense-panel/yara-rules /path/to/file`
+- For a quick terminal scan: `yr scan -w --ignore-invalid-rules /opt/defense-panel/yara-rules /path/to/file`
 
 ## AIDE
 - Takes hashes of important system files, then compares them every day at 03:15.

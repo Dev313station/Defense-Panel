@@ -71,7 +71,7 @@ insights:
         cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
       - {label: "الملف المعدّل", cmd: "stat {entity}"}
       - {label: "بصمة الملف المعدّل", cmd: "sudo sha256sum {entity}"}
-      - {label: "فحص الملف بـ YARA-X", cmd: "yr scan {entity}"}
+      - {label: "فحص الملف بـ YARA-X", cmd: "yr scan -w --ignore-invalid-rules /opt/defense-panel/yara-rules {entity}"}
       - {label: "مؤقّتات systemd (استمرارية شائعة)", cmd: "systemctl list-timers --all"}
       - {label: "مجلد مفاتيح SSH ووحدات النظام", cmd: "ls -la ~/.ssh /etc/systemd/system"}
       - {label: "مكتبات محمّلة مسبقاً (LD_PRELOAD)", cmd: "sudo cat /etc/ld.so.preload"}
@@ -357,7 +357,7 @@ insights:
     commands:
       - {label: "بصمة الملف", cmd: "sudo sha256sum {entity}"}
       - {label: "نوع الملف", cmd: "file {entity}"}
-      - {label: "فحصه بـ YARA-X", cmd: "yr scan {entity}"}
+      - {label: "فحصه بـ YARA-X", cmd: "yr scan -w --ignore-invalid-rules /opt/defense-panel/yara-rules {entity}"}
       - {label: "عزل الملف عن التنفيذ", cmd: "chmod 000 {entity}", danger: true}
 
   - key: aide.integrity

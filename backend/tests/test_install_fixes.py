@@ -213,3 +213,29 @@ def test_scanner_falls_back_for_old_yr_without_flag(monkeypatch, tmp_path):
     assert res["ok"] is True
     assert "--ignore-invalid-rules" not in captured[0]
     assert captured[0][:2] == ["/usr/local/bin/yr", "scan"]
+
+
+def test_insights_ar_and_en_yara_commands_use_rules_dir_and_ignore_flag():
+    """Copy-ready UI commands must work even when the upstream ruleset has broken files."""
+    for lang in ("ar", "en"):
+        doc = yaml.safe_load((REPO / "backend" / "insights" / f"{lang}.yaml").read_text(encoding="utf-8"))
+        cmds = [
+            c["cmd"]
+            for ins in doc["insights"]
+            for c in ins.get("commands") or []
+            if c.get("cmd", "").strip().startswith("yr scan")
+        ]
+        assert cmds, f"no yr scan command found in {lang}.yaml"
+        for cmd in cmds:
+            assert "yr scan {entity}" not in cmd
+            assert "--ignore-invalid-rules" in cmd, (lang, cmd)
+            assert "/opt/defense-panel/yara-rules" in cmd, (lang, cmd)
+
+
+def test_guides_yara_terminal_command_uses_rules_dir_and_ignore_flag():
+    for path in (REPO / "backend" / "guides" / "07-yara-aide.md",
+                 REPO / "backend" / "guides" / "en" / "07-yara-aide.md"):
+        text = path.read_text(encoding="utf-8")
+        line = next(l for l in text.splitlines() if "yr scan" in l)
+        assert "--ignore-invalid-rules" in line, path
+        assert "/opt/defense-panel/yara-rules" in line, path

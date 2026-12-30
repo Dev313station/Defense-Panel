@@ -71,7 +71,7 @@ insights:
         cmd: 'sudo osqueryi --json "SELECT p.pid, p.parent, p.uid, u.username, p.euid, p.name, p.path, p.cwd, p.cmdline FROM processes p LEFT JOIN users u ON u.uid = p.uid WHERE p.pid = {pid} OR p.pid IN (SELECT parent FROM processes WHERE pid = {pid})"'
       - {label: "Modified file", cmd: "stat {entity}"}
       - {label: "Hash of the modified file", cmd: "sudo sha256sum {entity}"}
-      - {label: "Scan the file with YARA-X", cmd: "yr scan {entity}"}
+      - {label: "Scan the file with YARA-X", cmd: "yr scan -w --ignore-invalid-rules /opt/defense-panel/yara-rules {entity}"}
       - {label: "systemd timers (common persistence)", cmd: "systemctl list-timers --all"}
       - {label: "SSH keys directory and system units", cmd: "ls -la ~/.ssh /etc/systemd/system"}
       - {label: "Preloaded libraries (LD_PRELOAD)", cmd: "sudo cat /etc/ld.so.preload"}
@@ -357,7 +357,7 @@ insights:
     commands:
       - {label: "File hash", cmd: "sudo sha256sum {entity}"}
       - {label: "File type", cmd: "file {entity}"}
-      - {label: "Scan it with YARA-X", cmd: "yr scan {entity}"}
+      - {label: "Scan it with YARA-X", cmd: "yr scan -w --ignore-invalid-rules /opt/defense-panel/yara-rules {entity}"}
       - {label: "Isolate the file from execution", cmd: "chmod 000 {entity}", danger: true}
 
   - key: aide.integrity
