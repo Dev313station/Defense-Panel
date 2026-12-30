@@ -55,17 +55,23 @@ mkdir -p "$RULES_DIR/local"
 install -m 0644 "$REPO_DIR/install/files/yara-selftest.yar" "$RULES_DIR/local/defense-panel-selftest.yar"
 manifest_add yara "$RULES_DIR"
 
-# quick selftest: marker file must match
+# quick selftest: the isolated selftest rule must match the marker. Scan only $RULES_DIR/local:
+# upstream rule files come and go and some of them do not compile with every YARA-X release,
+# which must not make the selftest fail.
 MARK="/tmp/defense-panel-yara-marker.txt"
 printf 'x DP_YARA_SELFTEST_MARKER_7f3a9c y\n' > "$MARK"
-if yr scan -w --output-format json "$RULES_DIR" "$MARK" >/tmp/dp-yr-selftest.json 2>/tmp/dp-yr-selftest.err; then
+if yr scan -w --output-format json "$RULES_DIR/local" "$MARK" >/tmp/dp-yr-selftest.json 2>/tmp/dp-yr-selftest.err; then
   if grep -q "DefensePanel_Selftest" /tmp/dp-yr-selftest.json; then
     ok "YARA-X selftest rule matched marker"
   else
-    warn "YARA-X ran but selftest rule did not match (check $RULES_DIR)"
+    warn "YARA-X ran but selftest rule did not match (check $RULES_DIR/local)"
   fi
 else
-  warn "YARA-X scan reported errors on full rule set; see /tmp/dp-yr-selftest.err"
+  warn "YARA-X selftest scan failed; see /tmp/dp-yr-selftest.err"
+fi
+# informational: report upstream rules that YARA-X rejects (scans ignore them, see scanner.py)
+if ! yr scan -w --output-format json "$RULES_DIR" "$MARK" >/dev/null 2>/tmp/dp-yr-full.err; then
+  warn "some upstream YARA rules do not compile with YARA-X; scans run with --ignore-invalid-rules (see /tmp/dp-yr-full.err)"
 fi
 rm -f "$MARK"
 

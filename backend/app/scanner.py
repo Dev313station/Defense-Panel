@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+from functools import lru_cache
 from typing import Any
 
 from . import parsers
@@ -14,6 +15,16 @@ YRULES_DEFAULT = "/opt/defense-panel/yara-rules"
 
 def yr_binary() -> str | None:
     return shutil.which("yr") or ("/usr/local/bin/yr" if os.path.exists("/usr/local/bin/yr") else None)
+
+
+@lru_cache(maxsize=8)
+def _supports_ignore_invalid_rules(binary: str) -> bool:
+    """True when this yr supports --ignore-invalid-rules (YARA-X >= 1.20)."""
+    try:
+        cp = subprocess.run([binary, "scan", "--help"], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "--ignore-invalid-rules" in (cp.stdout or "")
 
 
 def _extract_hits(obj: Any) -> list[dict[str, str]]:
@@ -64,8 +75,12 @@ def scan_path(
     rdir = rules_dir or os.environ.get("DP_YARA_RULES", YRULES_DEFAULT)
     if not os.path.isdir(rdir):
         return {"ok": False, "error": f"Rules directory not found: {rdir}" if en else f"مجلد القواعد غير موجود: {rdir}", "hits": []}
-    # keep flags minimal: -w silences warnings
-    cmd = [binary, "scan", "-w", "--output-format", "json", rdir, target]
+    # keep flags minimal: -w silences warnings; upstream rules that fail to compile are skipped
+    # instead of breaking every scan (some Yara-Rules files are rejected by YARA-X releases)
+    cmd = [binary, "scan", "-w"]
+    if _supports_ignore_invalid_rules(binary):
+        cmd.append("--ignore-invalid-rules")
+    cmd += ["--output-format", "json", rdir, target]
     try:
         cp = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:

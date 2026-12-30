@@ -66,24 +66,12 @@ cscli collections install crowdsecurity/linux crowdsecurity/sshd >/dev/null 2>&1
 log "installing LAN/lab whitelist"
 WL_DIR=/etc/crowdsec/parsers/s02-enrich
 WLP="$WL_DIR/defense-panel-whitelist.yaml"
-mkdir -p "$WL_DIR"
-install -m 0644 "$REPO_DIR/install/files/crowdsec-whitelist.yaml" "$WLP"
-manifest_add crowdsec "$WLP"
-if ! cscli parsers list -o json >/dev/null 2>&1; then
-  warn "cscli parsers list failed"
+if apply_crowdsec_whitelist "$REPO_DIR/install/files/crowdsec-whitelist.yaml" "$WLP" crowdsec; then
+  manifest_add crowdsec "$WLP"
+  ok "crowdsec active with whitelist"
+else
+  warn "crowdsec active WITHOUT LAN/lab whitelist (see journalctl -u crowdsec; verify phase 90 will flag it)"
 fi
-if ! systemctl restart crowdsec; then
-  warn "crowdsec failed to restart with whitelist; removing whitelist"
-  rm -f "$WLP"
-  systemctl restart crowdsec || fail "crowdsec cannot restart"
-fi
-sleep 2
-systemctl is-active --quiet crowdsec || {
-  warn "crowdsec unhealthy with whitelist; removing whitelist"
-  rm -f "$WLP"
-  systemctl restart crowdsec || fail "crowdsec cannot restart"
-}
-ok "crowdsec active with whitelist"
 
 # The nftables bouncer postinst reads the bouncer config and starts the service;
 # if that file still points at 8080 (Open WebUI) the postinst fails and dpkg stays

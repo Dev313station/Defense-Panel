@@ -79,6 +79,38 @@ normalize_unit_pattern() {
   esac
 }
 
+apply_crowdsec_whitelist() {
+  # apply_crowdsec_whitelist <src> <dst> [unit]
+  # Install the whitelist parser and restart crowdsec. CrowdSec refuses to start with an
+  # invalid whitelist, so roll the file back on failure (restoring a previously installed
+  # whitelist if there was one). Returns 0 only if the new whitelist is in place and the
+  # unit is active.
+  local src="$1" dst="$2" unit="${3:-crowdsec}" bak=""
+  mkdir -p "$(dirname "$dst")"
+  if [ -f "$dst" ]; then
+    bak="$dst.dp-bak"
+    cp -p "$dst" "$bak"
+  fi
+  install -m 0644 "$src" "$dst"
+  if ! systemctl restart "$unit"; then
+    warn "$unit failed to restart with whitelist; rolling back"
+    if [ -n "$bak" ]; then mv -f "$bak" "$dst"; else rm -f "$dst"; fi
+    systemctl restart "$unit" || fail "$unit cannot restart"
+    systemctl is-active --quiet "$unit" || fail "$unit not active after whitelist rollback"
+    return 1
+  fi
+  sleep 2
+  if ! systemctl is-active --quiet "$unit"; then
+    warn "$unit unhealthy with whitelist; rolling back"
+    if [ -n "$bak" ]; then mv -f "$bak" "$dst"; else rm -f "$dst"; fi
+    systemctl restart "$unit" || fail "$unit cannot restart"
+    systemctl is-active --quiet "$unit" || fail "$unit not active after whitelist rollback"
+    return 1
+  fi
+  [ -n "$bak" ] && rm -f "$bak"
+  return 0
+}
+
 wait_active() {
   # wait_active <unit-name-or-glob> [seconds]
   local pat secs="${2:-20}" i unit

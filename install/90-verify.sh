@@ -72,7 +72,7 @@ if wait_event falco "Defense Panel Selftest" 20; then pass "falco selftest event
 else flunk "falco selftest event missing (check journalctl -u falco-modern-bpf and $LOG_DIR/falco/falco.json)"; fi
 rm -f /tmp/.defense-panel-selftest
 
-log "== 6. Suricata live selftest (DNS query on wlp3s0 -> eve.json -> collector -> API)"
+log "== 6. Suricata live selftest (DNS query via default route on ${IFACE:-auto} -> eve.json -> collector -> API)"
 python3 - <<'PY' >/dev/null 2>&1 || true
 import socket
 try:
@@ -99,7 +99,7 @@ else flunk "suricata selftest event missing (check journalctl -u suricata and gr
 
 log "== 7. YARA-X selftest"
 printf 'x DP_YARA_SELFTEST_MARKER_7f3a9c y\n' > /tmp/defense-panel-yara-marker.txt
-check "yr scan finds marker with DefensePanel_Selftest" "yr scan -w --output-format json $OPT_DIR/yara-rules /tmp/defense-panel-yara-marker.txt | grep -q DefensePanel_Selftest"
+check "yr scan finds marker with DefensePanel_Selftest" "yr scan -w --output-format json $OPT_DIR/yara-rules/local /tmp/defense-panel-yara-marker.txt | grep DefensePanel_Selftest >/dev/null"
 rm -f /tmp/defense-panel-yara-marker.txt
 
 log "== 8. CrowdSec + osquery"
