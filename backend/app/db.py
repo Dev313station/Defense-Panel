@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS source_status (
     name TEXT PRIMARY KEY,
     state TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT '',
+    detail_en TEXT,
     last_poll TEXT,
     last_event_ts TEXT
 );
@@ -74,10 +75,19 @@ _EVENT_MIGRATIONS = (
 )
 
 
+_SOURCE_STATUS_MIGRATIONS = (
+    ("detail_en", "ALTER TABLE source_status ADD COLUMN detail_en TEXT"),
+)
+
+
 def _migrate(con: sqlite3.Connection) -> None:
     cols = {r["name"] for r in con.execute("PRAGMA table_info(events)").fetchall()}
     for name, ddl in _EVENT_MIGRATIONS:
         if name not in cols:
+            con.execute(ddl)
+    st_cols = {r["name"] for r in con.execute("PRAGMA table_info(source_status)").fetchall()}
+    for name, ddl in _SOURCE_STATUS_MIGRATIONS:
+        if name not in st_cols:
             con.execute(ddl)
 
 
@@ -299,18 +309,21 @@ def prune(retention_days: int | None = None) -> int:
             con.close()
 
 
-def set_source_status(name: str, state: str, detail: str = "", *, last_event_ts: str | None = None) -> None:
+def set_source_status(
+    name: str, state: str, detail: str = "", *, detail_en: str | None = None, last_event_ts: str | None = None
+) -> None:
     with _lock:
         con = connect()
         try:
             prev = con.execute("SELECT last_event_ts FROM source_status WHERE name = ?", (name,)).fetchone()
             ev_ts = last_event_ts if last_event_ts is not None else (prev["last_event_ts"] if prev else None)
             con.execute(
-                """INSERT INTO source_status(name, state, detail, last_poll, last_event_ts)
-                   VALUES (?,?,?,?,?)
+                """INSERT INTO source_status(name, state, detail, detail_en, last_poll, last_event_ts)
+                   VALUES (?,?,?,?,?,?)
                    ON CONFLICT(name) DO UPDATE SET state=excluded.state, detail=excluded.detail,
-                     last_poll=excluded.last_poll, last_event_ts=excluded.last_event_ts""",
-                (name, state, detail, _now(), ev_ts),
+                     detail_en=excluded.detail_en, last_poll=excluded.last_poll,
+                     last_event_ts=excluded.last_event_ts""",
+                (name, state, detail, detail_en, _now(), ev_ts),
             )
             con.commit()
         finally:

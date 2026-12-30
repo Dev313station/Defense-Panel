@@ -231,7 +231,8 @@ def current_state() -> dict[str, Any]:
     path = state_path()
     base: dict[str, Any] = {
         "available": False, "checked_at": None, "state": "never",
-        "detail": "لم يُشغَّل فحص التحديثات بعد", "updates": [], "changes": [],
+        "detail": "لم يُشغَّل فحص التحديثات بعد",
+        "detail_en": "Update check has not run yet", "updates": [], "changes": [],
         "versions": {}, "yara_checked": False, "panel": panel_defaults(),
     }
     try:
@@ -256,6 +257,8 @@ def current_state() -> dict[str, Any]:
         base["checked_at"] = None
     if not isinstance(base.get("detail"), str):
         base["detail"] = ""
+    if not isinstance(base.get("detail_en"), str):
+        base["detail_en"] = ""
     if base.get("state") not in ("ok", "degraded"):
         base["state"] = "never" if not base.get("available") else "degraded"
     base["yara_checked"] = bool(base.get("yara_checked"))
@@ -302,13 +305,15 @@ def check_updates(*, run=None, notify=None, now: datetime | None = None) -> dict
     if versions:
         db.kv_set("updates_versions_snapshot", versions)
 
-    state, detail = "ok", ""
+    state, detail, detail_en = "ok", "", ""
     events_new = 0
 
     rc, _out, err = run(["apt-get", "update", "-qq"], timeout=180)
     if rc != 0:
         state = "degraded"
-        detail = f"apt-get update فشل (rc={rc}): {(err or '').strip()[:120]}"
+        tail = (err or "").strip()[:120]
+        detail = f"apt-get update فشل (rc={rc}): {tail}"
+        detail_en = f"apt-get update failed (rc={rc}): {tail}"
         if _insert(parsers.normalize_update_check_failed(detail, day)):
             events_new += 1
 
@@ -318,7 +323,9 @@ def check_updates(*, run=None, notify=None, now: datetime | None = None) -> dict
         upgrades = tool_updates(parse_apt_upgradable(out2), versions)
     elif not detail:
         state = "degraded"
-        detail = f"apt list --upgradable فشل (rc={rc2}): {(err2 or '').strip()[:120]}"
+        tail2 = (err2 or "").strip()[:120]
+        detail = f"apt list --upgradable فشل (rc={rc2}): {tail2}"
+        detail_en = f"apt list --upgradable failed (rc={rc2}): {tail2}"
         if _insert(parsers.normalize_update_check_failed(detail, day)):
             events_new += 1
 
@@ -356,17 +363,22 @@ def check_updates(*, run=None, notify=None, now: datetime | None = None) -> dict
     if state == "ok":
         if upgrades:
             detail = f"{len(upgrades)} تحديث متاح"
+            detail_en = f"{len(upgrades)} update{'s' if len(upgrades) != 1 else ''} available"
         elif changes:
             detail = f"تغيّر إصدار {len(changes)} أداة — راجع التنبيهات"
+            detail_en = f"{len(changes)} tool version{'s' if len(changes) != 1 else ''} changed — review Alerts"
         else:
             detail = "لا تحديثات متاحة لأدوات اللوحة"
+            detail_en = "No panel tool updates available"
         if not yara_checked:
             detail += " (تعذّر فحص إصدار YARA-X)"
+            detail_en += " (could not check the YARA-X version)"
         if panel.get("update_available"):
             detail += f" · إصدار أحدث من اللوحة متاح: v{panel['latest']}"
+            detail_en += f" · newer panel release available: v{panel['latest']}"
 
     result = {
-        "checked_at": checked_at, "state": state, "detail": detail,
+        "checked_at": checked_at, "state": state, "detail": detail, "detail_en": detail_en,
         "updates": upgrades, "changes": changes, "versions": versions,
         "yara_checked": yara_checked, "panel": panel, "new_events": events_new,
     }
@@ -385,12 +397,15 @@ def run_updates() -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
         res = {
-            "checked_at": parsers.now_iso(), "state": "degraded", "detail": detail,
+            "checked_at": parsers.now_iso(), "state": "degraded", "detail": detail, "detail_en": detail,
             "updates": [], "changes": [], "versions": {}, "yara_checked": False,
             "panel": panel_defaults(), "new_events": 0,
         }
         _write_state(res)
-    db.set_source_status("updates", res.get("state", "degraded"), res.get("detail", ""))
+    db.set_source_status(
+        "updates", res.get("state", "degraded"), res.get("detail", ""),
+        detail_en=res.get("detail_en") or res.get("detail", ""),
+    )
     return res
 
 

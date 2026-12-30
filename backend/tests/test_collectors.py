@@ -43,15 +43,15 @@ def test_poll_crowdsec(monkeypatch):
     decisions = [{"id": 1, "type": "ban", "scope": "Ip", "value": "198.51.100.9", "duration": "3h",
                   "until": "2026-12-27T13:00:00Z", "scenario": "crowdsecurity/ssh-bf", "origin": "crowdsec", "simulated": False}]
     monkeypatch.setattr(runs, "_run", lambda *a, **k: (0, json.dumps(decisions), ""))
-    assert runs.poll_crowdsec()[2] == 1
-    assert runs.poll_crowdsec()[2] == 0  # stable fp -> no duplicates
+    assert runs.poll_crowdsec()[3] == 1
+    assert runs.poll_crowdsec()[3] == 0  # stable fp -> no duplicates
     assert db.kv_get("crowdsec_decisions_count") == 1
 
     monkeypatch.setattr(runs, "_run", lambda *a, **k: (0, "null", ""))
     assert runs.poll_crowdsec()[0] == "ok"
 
     monkeypatch.setattr(runs, "_run", lambda *a, **k: (127, "", "cscli not found"))
-    state, detail, _ = runs.poll_crowdsec()
+    state, detail, _detail_en, _ = runs.poll_crowdsec()
     assert state == "down" and "cscli" in detail
 
     monkeypatch.setattr(runs, "_run", lambda *a, **k: (0, "not-json", ""))
@@ -67,9 +67,9 @@ def test_poll_osquery_new_egress_only(monkeypatch):
          "remote_address": "203.0.113.44", "remote_port": "443"},
     ]
     monkeypatch.setattr(runs, "_osquery_outbound_rows", lambda: (0, rows, ""))
-    state, _, n = runs.poll_osquery()
+    state, _, _detail_en, n = runs.poll_osquery()
     assert state == "ok" and n == 3  # private address skipped
-    state, _, n2 = runs.poll_osquery()
+    state, _, _detail_en, n2 = runs.poll_osquery()
     assert n2 == 0  # already seen snapshot
     _, items = db.list_events(source="osquery")
     sev = {e["summary"].split()[0]: (e["severity"], e["rule_id"]) for e in items}
@@ -86,13 +86,13 @@ def test_poll_aide(monkeypatch, tmp_path):
     p = tmp_path / "aide" / "latest.txt"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("AIDE found differences\nadded: /etc/evil\n", encoding="utf-8")
-    state, detail, n = runs.poll_aide()
-    assert state == "ok" and n == 1
-    assert runs.poll_aide()[2] == 0  # unchanged mtime
+    state, detail, detail_en, n = runs.poll_aide()
+    assert state == "ok" and n == 1 and detail_en
+    assert runs.poll_aide()[3] == 0  # unchanged mtime
     p.write_text("no differences\n", encoding="utf-8")
     import os
     os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 10))
-    state, detail, n = runs.poll_aide()
+    state, detail, detail_en, n = runs.poll_aide()
     assert state == "ok" and n == 0 and db.kv_get("aide_last_status") == "clean"
 
 
@@ -111,7 +111,7 @@ def test_poll_aide_019_report_format(monkeypatch, tmp_path):
         " f = ... . ..H.     : /etc/passwd\n"
     )
     p.write_text(report, encoding="utf-8")
-    state, detail, n = runs.poll_aide()
+    state, detail, detail_en, n = runs.poll_aide()
     assert state == "ok" and n == 1
     assert db.kv_get("aide_last_status") == "diff"
     _, items = db.list_events(source="aide")
@@ -120,11 +120,11 @@ def test_poll_aide_019_report_format(monkeypatch, tmp_path):
 
     p.write_text("AIDE found NO differences between database and filesystem. Looks okay!!\n", encoding="utf-8")
     os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 10))
-    state, detail, n = runs.poll_aide()
+    state, detail, detail_en, n = runs.poll_aide()
     assert state == "ok" and n == 0 and db.kv_get("aide_last_status") == "clean"
 
     # differences header with an unparsable body must not be reported as clean
     p.write_text("AIDE found differences between database and filesystem!!\n weird layout\n", encoding="utf-8")
     os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 20))
-    state, detail, n = runs.poll_aide()
+    state, detail, detail_en, n = runs.poll_aide()
     assert state == "ok" and n == 1 and db.kv_get("aide_last_status") == "diff"

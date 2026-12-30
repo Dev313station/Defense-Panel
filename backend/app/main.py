@@ -121,9 +121,19 @@ def health() -> dict[str, Any]:
     return {"ok": True, "app": "defense-panel", "version": version.VERSION, "time": parsers.now_iso()}
 
 
+def _pick_detail(st: dict[str, Any], en: bool) -> dict[str, Any]:
+    item = dict(st)
+    detail_en = item.pop("detail_en", None)
+    if en and detail_en:
+        item["detail"] = detail_en
+    return item
+
+
 @app.get("/api/overview", dependencies=[Depends(require_token)])
 def overview(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     post = db.get_posture()
+    en = lang == "en"
+    localized = posture.localize(post, lang) if post else {}
     return {
         "time": parsers.now_iso(),
         "score": _security_score(post, lang),
@@ -132,8 +142,8 @@ def overview(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
         "sources": db.counts_by("source", hours=24 * 7),
         "histogram": db.histogram(hours=24),
         "recent": _enrich_many(db.recent_events(8), lang),
-        "statuses": db.get_source_status(),
-        "posture": {"summary": (post or {}).get("summary"), "checks": (post or {}).get("checks", [])},
+        "statuses": [_pick_detail(s, en) for s in db.get_source_status()],
+        "posture": {"summary": localized.get("summary"), "checks": localized.get("checks", [])},
     }
 
 
@@ -224,10 +234,10 @@ def sources(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     ]
     out = []
     for name, label, purpose, feed in meta:
-        st = statuses.get(name, {
+        st = _pick_detail(statuses.get(name, {
             "state": "down", "detail": "Not polled yet" if en else "لم يُستطلع بعد",
             "last_poll": None, "last_event_ts": None,
-        })
+        }), en)
         out.append({"name": name, "label": label, "purpose": purpose, "feed": feed, **st})
     return {"sources": out}
 
@@ -255,8 +265,8 @@ def service_action(service_id: str, action: str, lang: str = Depends(i18n.get_la
 
 
 @app.get("/api/updates", dependencies=[Depends(require_token)])
-def get_updates() -> dict[str, Any]:
-    return updates.current_state()
+def get_updates(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
+    return _pick_detail(updates.current_state(), lang == "en")
 
 
 @app.post("/api/analyze", dependencies=[Depends(require_token)])
@@ -278,11 +288,11 @@ def analyze_output(payload: dict[str, Any], lang: str = Depends(i18n.get_lang)) 
 
 
 @app.get("/api/posture", dependencies=[Depends(require_token)])
-def get_posture() -> dict[str, Any]:
+def get_posture(lang: str = Depends(i18n.get_lang)) -> dict[str, Any]:
     post = db.get_posture()
     if not post:
         post = posture.refresh()
-    return post
+    return posture.localize(post, lang)
 
 
 @app.get("/api/insights", dependencies=[Depends(require_token)])

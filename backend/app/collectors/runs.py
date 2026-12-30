@@ -61,14 +61,15 @@ def poll_opensnitch() -> int:
     return n
 
 
-def poll_crowdsec() -> tuple[str, str, int]:
+def poll_crowdsec() -> tuple[str, str, str, int]:
     rc, out, err = _run(["cscli", "decisions", "list", "-o", "json"], timeout=15)
     if rc != 0:
-        return "down", f"cscli failed rc={rc}: {(err or out).strip()[:160]}", 0
+        msg = f"cscli failed rc={rc}: {(err or out).strip()[:160]}"
+        return "down", msg, msg, 0
     try:
         data = json.loads(out or "[]") or []
     except ValueError:
-        return "degraded", "cscli returned non-JSON output", 0
+        return "degraded", "cscli returned non-JSON output", "cscli returned non-JSON output", 0
     if not isinstance(data, list):
         data = []
     n = 0
@@ -77,7 +78,12 @@ def poll_crowdsec() -> tuple[str, str, int]:
         if ev and _insert(ev):
             n += 1
     db.kv_set("crowdsec_decisions_count", len(data))
-    return ("ok" if data else "ok"), f"{len(data)} قرار حظر فعّال", n
+    return (
+        "ok",
+        f"{len(data)} قرار حظر فعّال",
+        f"{len(data)} active ban decision{'s' if len(data) != 1 else ''}",
+        n,
+    )
 
 
 def _osquery_outbound_rows() -> tuple[int, list[dict[str, Any]], str]:
@@ -104,10 +110,11 @@ def _is_private(addr: str) -> bool:
                             "172.2", "172.30.", "172.31.", "169.254.", "::1", "fe80", "fc", "fd"))
 
 
-def poll_osquery() -> tuple[str, str, int]:
+def poll_osquery() -> tuple[str, str, str, int]:
     rc, rows, err = _osquery_outbound_rows()
     if rc != 0:
-        return "down", f"osqueryi: {err or 'failed'}", 0
+        msg = f"osqueryi: {err or 'failed'}"
+        return "down", msg, msg, 0
     prev: list[str] = db.kv_get("osquery_outbound_snapshot", []) or []
     prev_set = set(prev)
     cur: list[str] = []
@@ -129,24 +136,25 @@ def poll_osquery() -> tuple[str, str, int]:
             n += 1
     db.kv_set("osquery_outbound_snapshot", cur[:2000])
     if prev == [] and cur:
-        return "ok", f"جمع أولي: {len(cur)} اتصال نشط", n
-    return "ok", f"{len(cur)} اتصال صادر نشط", n
+        return "ok", f"جمع أولي: {len(cur)} اتصال نشط", f"Initial snapshot: {len(cur)} active connection{'s' if len(cur) != 1 else ''}", n
+    return "ok", f"{len(cur)} اتصال صادر نشط", f"{len(cur)} active outbound connection{'s' if len(cur) != 1 else ''}", n
 
 
-def poll_aide() -> tuple[str, str, int]:
+def poll_aide() -> tuple[str, str, str, int]:
     path = config.LOG_DIR / "aide" / "latest.txt"
     try:
         st = path.stat()
     except OSError:
-        return "degraded", "لا يوجد تقرير AIDE بعد", 0
+        return "degraded", "لا يوجد تقرير AIDE بعد", "No AIDE report yet", 0
     mtime = int(st.st_mtime)
     if db.kv_get("aide_last_mtime") == mtime:
-        return "ok", "لم يتغيّر التقرير", 0
+        return "ok", "لم يتغيّر التقرير", "AIDE report unchanged", 0
     db.kv_set("aide_last_mtime", mtime)
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        return "degraded", str(exc)[:120], 0
+        msg = str(exc)[:120]
+        return "degraded", msg, msg, 0
     diff_lines = parsers.aide_diff_entries(text)
     if not diff_lines and parsers.aide_report_has_diff(text):
         # Unknown/unparsed report layout: never claim "clean" while AIDE reports differences.
@@ -154,10 +162,15 @@ def poll_aide() -> tuple[str, str, int]:
         diff_lines = [header]
     if not diff_lines:
         db.kv_set("aide_last_status", "clean")
-        return "ok", "آخر فحص: لا اختلافات", 0
+        return "ok", "آخر فحص: لا اختلافات", "Last scan: no differences", 0
     db.kv_set("aide_last_status", "diff")
     ev = parsers.normalize_aide_report(str(path), "\n".join(diff_lines[:40]))
-    return "ok", f"{len(diff_lines)} ملف تغيّر في آخر فحص", int(bool(ev and _insert(ev)))
+    return (
+        "ok",
+        f"{len(diff_lines)} ملف تغيّر في آخر فحص",
+        f"{len(diff_lines)} file{'s' if len(diff_lines) != 1 else ''} changed in last scan",
+        int(bool(ev and _insert(ev))),
+    )
 
 
 def run_tails() -> dict[str, int]:
@@ -168,35 +181,39 @@ def run_tails() -> dict[str, int]:
             counts[name] = n
             path = config.SOURCE_FILES[name]
             if path.exists():
-                db.set_source_status(name, "ok", f"يتابع {path.name}")
+                db.set_source_status(name, "ok", f"يتابع {path.name}", detail_en=f"watching {path.name}")
         except Exception as exc:  # noqa: BLE001 - keep the loop alive
             counts[name] = -1
-            db.set_source_status(name, "degraded", str(exc)[:160])
+            msg = str(exc)[:160]
+            db.set_source_status(name, "degraded", msg, detail_en=msg)
     return counts
 
 
 def run_crowdsec() -> int:
     try:
-        state, detail, n = poll_crowdsec()
+        state, detail, detail_en, n = poll_crowdsec()
     except Exception as exc:  # noqa: BLE001
-        state, detail, n = "down", str(exc)[:160], 0
-    db.set_source_status("crowdsec", state, detail)
+        msg = str(exc)[:160]
+        state, detail, detail_en, n = "down", msg, msg, 0
+    db.set_source_status("crowdsec", state, detail, detail_en=detail_en)
     return n
 
 
 def run_osquery() -> int:
     try:
-        state, detail, n = poll_osquery()
+        state, detail, detail_en, n = poll_osquery()
     except Exception as exc:  # noqa: BLE001
-        state, detail, n = "down", str(exc)[:160], 0
-    db.set_source_status("osquery", state, detail)
+        msg = str(exc)[:160]
+        state, detail, detail_en, n = "down", msg, msg, 0
+    db.set_source_status("osquery", state, detail, detail_en=detail_en)
     return n
 
 
 def run_aide() -> int:
     try:
-        state, detail, n = poll_aide()
+        state, detail, detail_en, n = poll_aide()
     except Exception as exc:  # noqa: BLE001
-        state, detail, n = "down", str(exc)[:160], 0
-    db.set_source_status("aide", state, detail)
+        msg = str(exc)[:160]
+        state, detail, detail_en, n = "down", msg, msg, 0
+    db.set_source_status("aide", state, detail, detail_en=detail_en)
     return n
