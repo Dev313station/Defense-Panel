@@ -1,4 +1,4 @@
-# Defense Panel — لوحة الرصد والدفاع
+# Defense Panel
 
 A local-first security monitoring and defense dashboard for a personal
 Parrot OS / Debian 13 machine. Bilingual UI — Arabic (RTL, default) and

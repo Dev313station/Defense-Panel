@@ -1,4 +1,4 @@
-# لوحة الرصد والدفاع — Defense Panel
+# Defense Panel
 
 منصة محلية لرصد ودفاع جهاز Parrot OS الشخصي، بواجهة ثنائية اللغة: العربية (RTL، الافتراضية) والإنجليزية (LTR) مع زر تبديل داخل اللوحة يُحفظ في المتصفح.
 تطوير ونشر: **Dev.station.313** · الإصدار **1.1.0** · المستودع: [Dev313station/Defense-Panel](https://github.com/Dev313station/Defense-Panel) · الترخيص: MIT
